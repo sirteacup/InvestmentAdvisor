@@ -1,0 +1,13 @@
+# Secrets and personal settings
+.env
+config.yaml
+
+# Run output
+history/
+.cache/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/

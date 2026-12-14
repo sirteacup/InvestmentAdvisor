@@ -1,0 +1,38 @@
+import pytest
+
+from src.allocate import build_plan, etf_share, split
+from src.research import _extract_json
+
+
+def test_etf_share_by_risk():
+    assert etf_share("conservative", 0.7, 0.9) == 0.9
+    assert etf_share("balanced", 0.7, 0.9) == 0.8
+    assert etf_share("aggressive", 0.7, 0.9) == 0.7
+
+
+def test_etf_share_rejects_bad_input():
+    with pytest.raises(ValueError):
+        etf_share("yolo", 0.7, 0.9)
+    with pytest.raises(ValueError):
+        etf_share("balanced", 0.9, 0.7)
+
+
+def test_split_sums_to_total():
+    out = split(100, {"A": 1, "B": 1, "C": 1})
+    assert round(sum(out.values()), 2) == 100.00
+
+
+def test_build_plan_no_stocks_goes_all_etf():
+    plan = build_plan(500, 0.8, {"XEQT.TO": 1}, {})
+    assert plan["etfs"] == {"XEQT.TO": 500.0}
+    assert plan["stock_total"] == 0
+
+
+def test_build_plan_totals():
+    plan = build_plan(500, 0.8, {"XEQT.TO": 0.7, "ZAG.TO": 0.3}, {"RY.TO": 1, "CNR.TO": 1})
+    assert plan["etf_total"] == 400.0 and plan["stock_total"] == 100.0
+    assert round(sum(plan["etfs"].values()) + sum(plan["stocks"].values()), 2) == 500.0
+
+
+def test_extract_json_ignores_surrounding_text():
+    assert _extract_json('Here you go:\n{"a": 1}\nThanks') == {"a": 1}

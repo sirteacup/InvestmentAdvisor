@@ -1,0 +1,27 @@
+# Copy to config.yaml for local runs (gitignored).
+# For GitHub Actions, paste your real config into the CONFIG_YAML secret.
+
+contribution_cad: 500
+risk_level: balanced        # conservative, balanced, or aggressive
+horizon_years: 10
+
+etf_share:                  # share of each contribution that goes to ETFs
+  min: 0.70
+  max: 0.85
+
+max_single_stocks: 3
+
+etf_universe:               # the model can only pick from this list
+  - XEQT.TO
+  - VFV.TO
+  - XIC.TO
+  - ZAG.TO
+
+stock_watchlist: []         # optional tickers to consider, e.g. RY.TO
+exclude: []                 # tickers or sectors to avoid
+direction: ""               # free text guidance for the research step
+
+model: claude-sonnet-5-5
+max_tokens: 4000
+web_search: true
+web_search_max_uses: 5
