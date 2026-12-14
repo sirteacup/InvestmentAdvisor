@@ -34,5 +34,32 @@ def test_build_plan_totals():
     assert round(sum(plan["etfs"].values()) + sum(plan["stocks"].values()), 2) == 500.0
 
 
+def test_split_drops_small_picks():
+    out = split(100, {"A": 0.5, "B": 0.49, "C": 0.01}, min_amount=10)
+    assert "C" not in out and round(sum(out.values()), 2) == 100.00
+
+
+def test_split_keeps_last_pick():
+    out = split(5, {"A": 1, "B": 1}, min_amount=10)
+    assert len(out) == 1 and sum(out.values()) == 5.0
+
+
+def test_build_plan_no_etfs_goes_all_stocks():
+    plan = build_plan(300, 0.65, {}, {"CLS.TO": 1})
+    assert plan["stocks"] == {"CLS.TO": 300.0}
+
+
+def test_yahoo_symbol():
+    from src.data import yahoo_symbol
+    assert yahoo_symbol("BIP.UN.TO") == "BIP-UN.TO"
+    assert yahoo_symbol("CLS.TO") == "CLS.TO"
+    assert yahoo_symbol("NVDA") == "NVDA"
+
+
 def test_extract_json_ignores_surrounding_text():
     assert _extract_json('Here you go:\n{"a": 1}\nThanks') == {"a": 1}
+
+
+def test_extract_json_picks_object_with_etfs():
+    text = 'note {"x": 1}\n{"etfs": [], "market_summary": "m"}\n{"y": 2}'
+    assert _extract_json(text)["market_summary"] == "m"

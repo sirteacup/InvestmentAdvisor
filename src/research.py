@@ -13,14 +13,14 @@ log = logging.getLogger(__name__)
 class EtfPick(BaseModel):
     ticker: str
     reason: str
-    weight: float = Field(gt=0)
+    weight: float = Field(ge=0)
 
 
 class StockPick(BaseModel):
     ticker: str
     thesis: str
     risks: str
-    weight: float = Field(gt=0)
+    weight: float = Field(ge=0)
 
 
 class Research(BaseModel):
@@ -67,18 +67,30 @@ No day trading or options. Long term buy and hold only.
 Market data fetched today (trust these numbers over memory):
 {json.dumps(snapshots, indent=1)}
 
-Use web search for recent news, earnings, and valuation context on candidates.
+Before choosing, you must run web searches: current market conditions, recent news
+and earnings for the themes above, and current prices or valuations of your top
+candidates. Base picks on what the searches show, not on memory alone.
 Do not state figures you have not seen in the data above or in search results.
 
+List only securities to buy now (weight above 0); leave out anything you rejected.
 Reply with only a JSON object in this shape, weights within each list are relative:
 {SCHEMA}"""
 
 
 def _extract_json(text: str) -> dict:
-    start, end = text.find("{"), text.rfind("}")
-    if start == -1 or end == -1:
+    """Return the last JSON object in text that has an "etfs" key (else the last object)."""
+    decoder, found, i = json.JSONDecoder(), [], text.find("{")
+    while i != -1:
+        try:
+            obj, end = decoder.raw_decode(text, i)
+            if isinstance(obj, dict):
+                found.append(obj)
+            i = text.find("{", end)
+        except json.JSONDecodeError:
+            i = text.find("{", i + 1)
+    if not found:
         raise ValueError("No JSON object in model reply")
-    return json.loads(text[start:end + 1])
+    return next((o for o in reversed(found) if "etfs" in o), found[-1])
 
 
 def run_research(cfg: dict, snapshots: dict[str, dict]) -> Research:
@@ -97,6 +109,8 @@ def run_research(cfg: dict, snapshots: dict[str, dict]) -> Research:
     log_cost(resp.usage)
     text = "".join(b.text for b in resp.content if b.type == "text")
     result = Research.model_validate(_extract_json(text))
+    result.etfs = [e for e in result.etfs if e.weight > 0]
+    result.stocks = [s for s in result.stocks if s.weight > 0]
     allowed = set(cfg.get("etf_universe") or [])
     if allowed:
         result.etfs = [e for e in result.etfs if e.ticker in allowed]

@@ -17,6 +17,15 @@ INFO_FIELDS = ("longName", "currency", "sector", "trailingPE", "forwardPE",
                "dividendYield", "marketCap", "beta")
 
 
+def yahoo_symbol(ticker: str) -> str:
+    """Canadian class/unit suffixes use a dash on Yahoo: BIP.UN.TO -> BIP-UN.TO."""
+    t = ticker.strip().upper()
+    if t.count(".") > 1:
+        base, exch = t.rsplit(".", 1)
+        return f"{base.replace('.', '-')}.{exch}"
+    return t
+
+
 def _cache_path(ticker: str) -> Path:
     return CACHE_DIR / date.today().isoformat() / f"{ticker}.json"
 

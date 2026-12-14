@@ -9,14 +9,22 @@ from dotenv import load_dotenv
 
 from .allocate import build_plan, etf_share
 from .config import ROOT, load_config
-from .data import get_snapshots
+from .data import get_snapshots, yahoo_symbol
 from .notify import send_telegram
 from .research import Research, run_research
 
 DISCLAIMER = "Research tool output, not financial advice. Verify before trading."
 
 
-def format_message(cfg: dict, plan: dict, research: Research, failed: list[str]) -> str:
+def _price(snapshots: dict, tk: str) -> str:
+    s = snapshots.get(tk) or {}
+    if "price" not in s:
+        return ""
+    return f"  (price {s['price']:.2f} {s.get('currency') or ''})".replace(" )", ")")
+
+
+def format_message(cfg: dict, plan: dict, research: Research, failed: list[str],
+                   snapshots: dict) -> str:
     reasons = {e.ticker: e.reason for e in research.etfs}
     stocks = {s.ticker: s for s in research.stocks}
     lines = [
@@ -28,15 +36,16 @@ def format_message(cfg: dict, plan: dict, research: Research, failed: list[str])
         "ETFS",
     ]
     for tk, amt in plan["etfs"].items():
-        lines += [f"{tk}  ${amt:.2f}", f"  {reasons[tk]}"]
+        lines += [f"{tk}  ${amt:.2f}{_price(snapshots, tk)}", f"  {reasons[tk]}"]
     if plan["stocks"]:
         lines += ["", "STOCKS"]
         for tk, amt in plan["stocks"].items():
             s = stocks[tk]
-            lines += [f"{tk}  ${amt:.2f}", f"  Thesis: {s.thesis}", f"  Risks: {s.risks}"]
+            lines += [f"{tk}  ${amt:.2f}{_price(snapshots, tk)}",
+                      f"  Thesis: {s.thesis}", f"  Risks: {s.risks}"]
     lines += ["", "MARKET", research.market_summary]
     if failed:
-        lines += ["", f"Data unavailable for {', '.join(failed)}"]
+        lines += ["", f"Dropped or no data (ticker not found): {', '.join(failed)}"]
     lines += ["", DISCLAIMER]
     return "\n".join(lines)
 
@@ -46,6 +55,17 @@ def run(dry_run: bool) -> str:
     tickers = (cfg.get("etf_universe") or []) + (cfg.get("stock_watchlist") or [])
     snapshots, failed = get_snapshots(tickers)
     research = run_research(cfg, snapshots)
+
+    # Verify every pick is a real ticker; drop the ones yfinance can't find.
+    for p in [*research.etfs, *research.stocks]:
+        p.ticker = yahoo_symbol(p.ticker)
+    picks = [e.ticker for e in research.etfs] + [s.ticker for s in research.stocks]
+    new_snaps, bad = get_snapshots([t for t in picks if t not in snapshots])
+    snapshots.update(new_snaps)
+    failed += bad
+    research.etfs = [e for e in research.etfs if e.ticker in snapshots]
+    research.stocks = [s for s in research.stocks if s.ticker in snapshots]
+
     lo, hi = cfg["etf_share"]["min"], cfg["etf_share"]["max"]
     share = etf_share(cfg["risk_level"], lo, hi)
     if research.etf_share is not None:
@@ -54,8 +74,9 @@ def run(dry_run: bool) -> str:
         cfg["contribution_cad"], share,
         {e.ticker: e.weight for e in research.etfs},
         {s.ticker: s.weight for s in research.stocks},
+        cfg.get("min_pick_cad", 10),
     )
-    msg = format_message(cfg, plan, research, failed)
+    msg = format_message(cfg, plan, research, failed, snapshots)
 
     history = ROOT / "history"
     history.mkdir(exist_ok=True)
