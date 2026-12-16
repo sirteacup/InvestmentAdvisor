@@ -6,10 +6,26 @@ A small agent that sends a TFSA investment brief to Telegram twice a month. It f
 
 ## How it works
 
-1. `data.py` pulls a one year snapshot for each ticker, with retries and a daily cache.
-2. `research.py` sends the snapshot and your profile to Claude, which returns picks and relative weights as JSON.
-3. `allocate.py` turns your contribution into dollar amounts. The model never does the math.
-4. `notify.py` sends the brief to Telegram.
+1. `config.py` loads and validates your settings. Typos and impossible ranges fail fast.
+2. `data.py` pulls a one year snapshot for each ticker, with retries and a daily cache.
+3. `research.py` builds a prompt from your config. Claude searches the web and returns picks, horizons and relative weights as JSON.
+4. `main.py` checks every pick against yfinance and drops tickers that don't exist.
+5. `rules.py` enforces the config on the picks and sorts them into sleeves.
+6. `allocate.py` turns your contribution into dollar amounts. The model never does the math.
+7. `notify.py` sends the brief to Telegram.
+
+## Config
+
+Each contribution is split into four sleeves.
+
+| Sleeve | Sized by | Holds |
+| --- | --- | --- |
+| Safety | `safety_share` | ETFs tagged `safety`, or marked safety by the model when `etf_universe` is empty |
+| Short term | `short_term_share` (0 turns it off) | Picks with an exit and stop level, plus all `leveraged` ETFs |
+| Long ETFs | `etf_share` minus safety | Other ETFs |
+| Long stocks | Whatever is left | Individual stocks |
+
+A sleeve with no picks passes its money to another sleeve, and the brief says so. Picks under `min_pick_cad` are dropped. See `config.example.yaml` for every field.
 
 ## Setup
 

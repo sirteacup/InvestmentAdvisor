@@ -1,56 +1,88 @@
-"""Deterministic split math. The model never does arithmetic."""
+"""Deterministic money math. The model never does arithmetic.
+
+The contribution is split into four sleeves:
+  short       short term plays, capped by short_term_share
+  safety      safety ETFs, sized by safety_share
+  long_etf    long term ETFs, topping ETFs up to etf_share overall
+  long_stock  long term stocks, everything left
+A sleeve with no picks hands its money to the next sleeve in FALLBACK.
+"""
 
 RISK_POSITION = {"conservative": 1.0, "balanced": 0.5, "aggressive": 0.0}
+SLEEVES = ("long_etf", "long_stock", "safety", "short")
+FALLBACK = {
+    "short": ("long_stock", "long_etf", "safety"),
+    "safety": ("long_etf", "long_stock"),
+    "long_stock": ("long_etf", "safety"),
+    "long_etf": ("long_stock", "safety"),
+}
 
 
-def etf_share(risk_level: str, lo: float, hi: float) -> float:
-    """Pick the ETF share inside [lo, hi]. Conservative leans high, aggressive leans low."""
+def pick_in_range(risk_level: str, lo: float, hi: float) -> float:
+    """Conservative takes the top of the range, aggressive the bottom."""
     if not 0 <= lo <= hi <= 1:
-        raise ValueError(f"etf_share range must satisfy 0 <= min <= max <= 1, got {lo}, {hi}")
+        raise ValueError(f"range must satisfy 0 <= min <= max <= 1, got {lo}, {hi}")
     if risk_level not in RISK_POSITION:
         raise ValueError(f"risk_level must be one of {list(RISK_POSITION)}, got {risk_level!r}")
     return round(lo + (hi - lo) * RISK_POSITION[risk_level], 4)
 
 
-def _split(total: float, weights: dict[str, float]) -> dict[str, float]:
-    total_cents = round(total * 100)
+def _split_cents(total: int, weights: dict[str, float]) -> dict[str, int]:
     wsum = sum(weights.values())
-    cents = {k: int(total_cents * v / wsum) for k, v in weights.items()}
-    largest = max(weights, key=weights.get)
-    cents[largest] += total_cents - sum(cents.values())
-    return {k: c / 100 for k, c in cents.items()}
+    out = {k: int(total * v / wsum) for k, v in weights.items()}
+    out[max(weights, key=weights.get)] += total - sum(out.values())
+    return out
 
 
-def split(total: float, weights: dict[str, float], min_amount: float = 0.0) -> dict[str, float]:
-    """Split a dollar total by weights, rounded to cents, summing to the total.
-    Picks below min_amount are dropped one at a time (smallest first) and their
+def split_cents(total: int, weights: dict[str, float], min_cents: int = 0) -> dict[str, int]:
+    """Split cents by weights so the parts sum to the total.
+    Picks below min_cents are dropped one at a time (smallest first) and their
     money goes to the rest. The last pick is always kept."""
     weights = {k: v for k, v in weights.items() if v > 0}
     if not weights or total <= 0:
         return {}
     while True:
-        out = _split(total, weights)
-        small = [k for k, v in out.items() if v < min_amount]
+        out = _split_cents(total, weights)
+        small = [k for k, v in out.items() if v < min_cents]
         if not small or len(weights) == 1:
             return out
         weights.pop(min(small, key=out.get))
 
 
-def build_plan(contribution: float, share: float, etf_weights: dict[str, float],
-               stock_weights: dict[str, float], min_amount: float = 0.0) -> dict:
-    """Return dollar amounts per ticker. If one side has no picks, the other gets everything."""
-    if not etf_weights and not stock_weights:
-        raise ValueError("No picks to allocate")
-    if not stock_weights:
-        share = 1.0
-    elif not etf_weights:
-        share = 0.0
-    etf_total = round(contribution * share, 2)
-    stock_total = round(contribution - etf_total, 2)
+def sleeve_targets(contribution: float, etf_share: float, safety_share: float,
+                   short_share: float) -> dict[str, int]:
+    """Target cents per sleeve before fallbacks."""
+    total = round(contribution * 100)
+    short = round(total * short_share)
+    safety = round(total * safety_share)
+    long_etf = min(max(0, round(total * etf_share) - safety), total - short - safety)
+    return {"short": short, "safety": safety, "long_etf": long_etf,
+            "long_stock": total - short - safety - long_etf}
+
+
+def build_plan(contribution: float, etf_share: float, safety_share: float, short_share: float,
+               sleeves: dict[str, dict[str, float]], min_amount: float = 0.0) -> dict:
+    """sleeves maps sleeve name to {ticker: relative weight}. Returns dollars per sleeve and ticker."""
+    cents = sleeve_targets(contribution, etf_share, safety_share, short_share)
+    moved = []
+    for name in ("short", "safety", "long_stock", "long_etf"):
+        if cents[name] and not sleeves.get(name):
+            dest = next((d for d in FALLBACK[name] if sleeves.get(d)), None)
+            if dest is None:
+                raise ValueError("No picks to allocate")
+            cents[dest] += cents[name]
+            moved.append((name, dest))
+            cents[name] = 0
+    min_cents = round(min_amount * 100)
     return {
-        "etf_share": share,
-        "etf_total": etf_total,
-        "stock_total": stock_total,
-        "etfs": split(etf_total, etf_weights, min_amount),
-        "stocks": split(stock_total, stock_weights, min_amount),
+        "contribution": contribution,
+        "moved": moved,
+        "sleeves": {
+            name: {
+                "amount": cents[name] / 100,
+                "picks": {tk: c / 100 for tk, c in
+                          split_cents(cents[name], sleeves.get(name, {}), min_cents).items()},
+            }
+            for name in SLEEVES
+        },
     }

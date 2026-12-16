@@ -1,27 +1,44 @@
 # Copy to config.yaml for local runs (gitignored).
 # For GitHub Actions, paste your real config into the CONFIG_YAML secret.
+# Only contribution_cad is required. Everything else has a default.
+# Unknown keys are rejected, so a typo fails the run instead of being ignored.
 
 contribution_cad: 500
-risk_level: balanced        # conservative, balanced, or aggressive
+risk_level: balanced          # conservative, balanced, or aggressive
 horizon_years: 10
 
-etf_share:                  # share of each contribution that goes to ETFs
+# Shares of the whole contribution.
+etf_share:                    # all ETFs, safety included. The model picks a value in this range.
   min: 0.70
   max: 0.85
+safety_share:                 # safety ETFs. Risk level picks the point:
+  min: 0.0                    # conservative takes max, balanced the middle, aggressive min.
+  max: 0.0
+short_term_share: 0.0         # cap for short term plays, 0 turns them off
 
-max_single_stocks: 3
+max_single_stocks: 3          # long term stocks, null = no limit
+max_short_term_picks: 2
+min_pick_cad: 10              # smaller picks are dropped and their money goes to the rest
 
-etf_universe:               # the model can only pick from this list
+# Empty list = the model may pick any ETF.
+# Plain tickers default to the growth tag. Tags with rules in code:
+#   safety     goes to the safety sleeve
+#   leveraged  short term only, dropped when short_term_share is 0
+# Any other tag (emerging, semis, gold) is a label for the research step.
+etf_universe:
   - XEQT.TO
   - VFV.TO
   - XIC.TO
-  - ZAG.TO
+  - ticker: ZAG.TO
+    tags: [safety]
+    note: Canadian bonds
 
-stock_watchlist: []         # optional tickers to consider, e.g. RY.TO
-exclude: []                 # tickers or sectors to avoid
-direction: ""               # free text guidance for the research step
+stock_watchlist: []           # real tickers only (data is fetched per ticker)
+exclude: []                   # tickers or sectors to avoid
+direction: ""                 # free text guidance for the research step
 
 model: claude-sonnet-5-5
-max_tokens: 4000
+effort: medium                # low, medium, high, or max
+max_tokens: 8000
 web_search: true
-web_search_max_uses: 5
+web_search_max_uses: 5        # $0.01 each

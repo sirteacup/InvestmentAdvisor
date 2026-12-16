@@ -17,14 +17,6 @@ INFO_FIELDS = ("longName", "currency", "sector", "trailingPE", "forwardPE",
                "dividendYield", "marketCap", "beta")
 
 
-def yahoo_symbol(ticker: str) -> str:
-    """Canadian class/unit suffixes use a dash on Yahoo: BIP.UN.TO -> BIP-UN.TO."""
-    t = ticker.strip().upper()
-    if t.count(".") > 1:
-        base, exch = t.rsplit(".", 1)
-        return f"{base.replace('.', '-')}.{exch}"
-    return t
-
 
 def _cache_path(ticker: str) -> Path:
     return CACHE_DIR / date.today().isoformat() / f"{ticker}.json"
@@ -46,6 +38,10 @@ def _fetch(ticker: str) -> dict:
         "low_52w": round(low, 2),
         "off_high_pct": round((last / high - 1) * 100, 2),
     }
+    # Short term signals for volatility plays
+    if len(close) > 21:
+        snap["return_1m_pct"] = round((last / float(close.iloc[-22]) - 1) * 100, 2)
+        snap["volatility_20d_pct"] = round(float(close.pct_change().tail(20).std()) * 100, 2)
     try:
         info = t.info or {}
         snap.update({k: info.get(k) for k in INFO_FIELDS if info.get(k) is not None})
