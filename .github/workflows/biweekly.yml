@@ -1,8 +1,9 @@
 name: Biweekly TFSA brief
 
 on:
-  schedule:
-    - cron: "0 14 1,15 * *"   # 9:00 Toronto time (EST) on the 1st and 15th
+  # Scheduled runs paused. Uncomment to resume.
+  # schedule:
+  #   - cron: "0 14 1,15 * *"   # 9:00 Toronto time (EST) on the 1st and 15th
   workflow_dispatch:
 
 permissions:
