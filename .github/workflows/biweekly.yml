@@ -5,6 +5,13 @@ on:
     - cron: "0 14 1,15 * *"   # 9:00 Toronto time (EST) on the 1st and 15th
   workflow_dispatch:
 
+permissions:
+  contents: write              # to commit history/ back to the repo
+
+concurrency:
+  group: brief
+  cancel-in-progress: false
+
 jobs:
   brief:
     runs-on: ubuntu-latest
@@ -22,3 +29,13 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           CONFIG_YAML: ${{ secrets.CONFIG_YAML }}
+      - name: Save history
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          [ -d history ] || exit 0
+          git add history
+          git diff --cached --quiet && exit 0
+          git commit -m "Brief history $(date -u +%F)"
+          git pull --rebase
+          git push

@@ -40,7 +40,12 @@ class Research(BaseModel):
     etf_share: float | None = None
     short_term_share: float | None = None
     watch_items: list[str] = []
+    reflection: str = ""
     picks: list[Pick]
+
+
+class CostCapError(RuntimeError):
+    """The run's worst case cost is over max_cost_usd even after shrinking it."""
 
 
 SCHEMA = """{
@@ -48,6 +53,7 @@ SCHEMA = """{
   "etf_share": 0.65,
   "short_term_share": 0.05,
   "watch_items": ["Opportunities not ready yet, with what would trigger an entry"],
+  "reflection": "2 to 4 sentences on the portfolio and past picks, or empty if none given",
   "picks": [
     {"ticker": "XEC.TO", "kind": "etf", "horizon": "long", "rationale": "...", "risks": "...", "weight": 1},
     {"ticker": "ZAG.TO", "kind": "etf", "horizon": "long", "safety": true, "rationale": "...", "weight": 1},
@@ -61,7 +67,22 @@ def _indent(lines: list[str]) -> str:
     return "\n".join("  " + line for line in lines)
 
 
-def build_prompt(cfg: Config, snapshots: dict[str, dict], shares: dict[str, float]) -> str:
+# Fields kept when the prompt has to shrink to fit the cost cap.
+COMPACT_FIELDS = ("price", "currency", "return_1y_pct", "return_1m_pct", "off_high_pct",
+                  "volatility_20d_pct", "forwardPE", "sector", "earnings")
+
+
+def _compact(snapshots: dict[str, dict]) -> dict[str, dict]:
+    return {tk: {k: v for k, v in s.items() if k in COMPACT_FIELDS} for tk, s in snapshots.items()}
+
+
+def build_prompt(cfg: Config, snapshots: dict[str, dict], shares: dict[str, float],
+                 portfolio: dict | None = None, past: dict | None = None,
+                 compact: bool = False) -> str:
+    if compact:
+        snapshots = _compact(snapshots)
+        if past:
+            past = {k: v for k, v in past.items() if k != "picks"}
     lo, hi = cfg.etf_share.min, cfg.etf_share.max
     if cfg.etf_universe:
         etf_rule = "ETF picks must come from this list (tags in brackets):\n" + _indent([
@@ -99,6 +120,22 @@ def build_prompt(cfg: Config, snapshots: dict[str, dict], shares: dict[str, floa
         ]
     else:
         rules.append("Every pick must use horizon long. Do not pick leveraged ETFs.")
+    if shares["short"] and cfg.earnings:
+        rules.append("Check next_earnings before a short term play. Avoid holding one through "
+                     "earnings unless the earnings move is the thesis.")
+
+    context = []
+    if portfolio:
+        context.append("Current portfolio (computed by code from the investor's holdings):\n"
+                       + json.dumps(portfolio, indent=1))
+    if past:
+        context.append("Past picks from earlier briefs, scored against today's prices:\n"
+                       + json.dumps(past, indent=1))
+    if context:
+        context.append("Use these in reflection: what is working, what is concentrated or "
+                       "missing, and what this contribution should add to. Picks may add to "
+                       "existing holdings. Do not chase past winners or sell to cover losers.")
+    context_block = "\n\n".join(context) + "\n\n" if context else ""
 
     return f"""You are a research assistant for a Canadian investor's TFSA. You suggest what to
 buy with a contribution. Code computes all dollar amounts, so you choose tickers,
@@ -120,12 +157,15 @@ Exclude (tickers or sectors): {', '.join(cfg.exclude) or 'none'}
 Rules
 {_indent(rules)}
 
-Market data fetched today (trust these numbers over memory):
+{context_block}Market data fetched today (trust these numbers over memory). Stocks may include
+earnings: next date and recent quarters, EPS reported against estimate:
 {json.dumps(snapshots, indent=1)}
 
 Before choosing, you must run web searches: current market conditions, recent news
-and earnings for the themes above, and current prices or valuations of your top
-candidates. Base picks on what the searches show, not on memory alone.
+for the themes above, and current prices or valuations of your top candidates.
+For each individual stock you pick, search its most recent earnings call:
+guidance, management commentary, and how the stock reacted. Name the quarter.
+Base picks on what the searches show, not on memory alone.
 Do not state figures you have not seen in the data above or in search results.
 
 List only securities to buy now (weight above 0); leave out anything you rejected.
@@ -150,29 +190,91 @@ def _extract_json(text: str) -> dict:
     return next((o for o in reversed(found) if "picks" in o), found[-1])
 
 
-def run_research(cfg: Config, snapshots: dict[str, dict], shares: dict[str, float]) -> Research:
+# USD per million tokens (input, output). Unknown models are priced high on purpose.
+PRICES = {
+    "claude-sonnet-5-5": (2.0, 10.0),
+    "claude-sonnet-5": (2.0, 10.0),
+    "claude-opus-5-5": (4.0, 20.0),
+    "claude-haiku-5-5": (0.10, 0.50),
+}
+FALLBACK_PRICE = (10.0, 50.0)
+SEARCH_USD = 0.01           # per web search
+SEARCH_TOKENS = 8000        # assumed result tokens each search adds to the context
+
+
+def price(model: str) -> tuple[float, float]:
+    return PRICES.get(model, FALLBACK_PRICE)
+
+
+def worst_case_cost(model: str, prompt_tokens: int, searches: int, max_tokens: int) -> float:
+    """Upper estimate. With web search the server loop re-reads the growing context each
+    turn, so input is summed over turns: (S+1) * prompt + search results piling up."""
+    inp, out = price(model)
+    input_tokens = (searches + 1) * prompt_tokens + SEARCH_TOKENS * searches * (searches + 1) // 2
+    return input_tokens * inp / 1e6 + max_tokens * out / 1e6 + searches * SEARCH_USD
+
+
+def _tools(cfg: Config, searches: int) -> list[dict]:
+    if not (cfg.web_search and searches):
+        return []
+    return [{"type": cfg.web_search_tool, "name": "web_search", "max_uses": searches}]
+
+
+def _count_tokens(client, cfg: Config, prompt: str, tools: list[dict]) -> int:
+    try:
+        return client.messages.count_tokens(
+            model=cfg.model, tools=tools, messages=[{"role": "user", "content": prompt}]
+        ).input_tokens
+    except Exception as e:  # counting is a guard, not a requirement
+        log.warning("count_tokens failed (%s), estimating from length", e)
+        return len(prompt) // 3 + 2000
+
+
+def fit_to_budget(cfg: Config, build, count) -> tuple[str, int, float]:
+    """Try smaller runs until the worst case fits max_cost_usd. Returns (prompt, searches, cost).
+    build(compact) makes the prompt and count(prompt, searches) counts its tokens."""
+    full = cfg.web_search_max_uses if cfg.web_search else 0
+    steps = [(False, full), (True, full), (True, max(1, full // 2)), (True, 1)]
+    if not full:
+        steps = [(False, 0), (True, 0)]
+    for compact, searches in dict.fromkeys(steps):
+        prompt = build(compact)
+        cost = worst_case_cost(cfg.model, count(prompt, searches), searches, cfg.max_tokens)
+        if cost <= cfg.max_cost_usd:
+            if compact or searches < full:
+                log.info("shrunk run to fit cost cap: compact=%s searches=%d", compact, searches)
+            return prompt, searches, cost
+    raise CostCapError(f"Worst case ~${cost:.2f} is over max_cost_usd ${cfg.max_cost_usd:.2f}")
+
+
+def run_research(cfg: Config, snapshots: dict[str, dict], shares: dict[str, float],
+                 portfolio: dict | None = None, past: dict | None = None) -> tuple[Research, float]:
+    """Return (research, actual cost in USD)."""
     client = anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
-    tools = []
-    if cfg.web_search:
-        tools.append({"type": cfg.web_search_tool, "name": "web_search",
-                      "max_uses": cfg.web_search_max_uses})
+    prompt, searches, worst = fit_to_budget(
+        cfg,
+        lambda compact: build_prompt(cfg, snapshots, shares, portfolio, past, compact),
+        lambda prompt, n: _count_tokens(client, cfg, prompt, _tools(cfg, n)),
+    )
+    log.info("worst case cost ~$%.2f (cap $%.2f)", worst, cfg.max_cost_usd)
     resp = client.messages.create(
         model=cfg.model,
         max_tokens=cfg.max_tokens,
         output_config={"effort": cfg.effort},
-        tools=tools,
-        messages=[{"role": "user", "content": build_prompt(cfg, snapshots, shares)}],
+        tools=_tools(cfg, searches),
+        messages=[{"role": "user", "content": prompt}],
     )
-    log_cost(resp.usage)
+    cost = actual_cost(cfg.model, resp.usage)
     text = "".join(b.text for b in resp.content if b.type == "text")
     result = Research.model_validate(_extract_json(text))
     result.picks = [p for p in result.picks if p.weight > 0]
-    return result
+    return result, cost
 
 
-# Sonnet 5.5: $2 / $10 per MTok; web search $10 per 1000 searches.
-def log_cost(usage) -> None:
+def actual_cost(model: str, usage) -> float:
     searches = getattr(getattr(usage, "server_tool_use", None), "web_search_requests", 0) or 0
-    cost = usage.input_tokens * 2e-6 + usage.output_tokens * 10e-6 + searches * 0.01
+    inp, out = price(model)
+    cost = usage.input_tokens * inp / 1e6 + usage.output_tokens * out / 1e6 + searches * SEARCH_USD
     log.info("API cost ~$%.3f (in %d, out %d, searches %d)",
              cost, usage.input_tokens, usage.output_tokens, searches)
+    return cost

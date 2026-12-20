@@ -1,0 +1,143 @@
+from datetime import date
+
+import pandas as pd
+import pytest
+
+from src import history
+from src.allocate import build_plan
+from src.config import Config
+from src.data import parse_earnings
+from src.main import format_message
+from src.portfolio import summarize
+from src.research import (CostCapError, Research, build_prompt, fit_to_budget,
+                          worst_case_cost)
+
+SHARES = {"etf": 0.7, "safety": 0.0, "short": 0.0}
+
+
+def cfg(**over) -> Config:
+    return Config.model_validate({"contribution_cad": 300, **over})
+
+
+# Earnings
+
+def test_parse_earnings_next_and_recent():
+    idx = pd.DatetimeIndex(["2027-01-27", "2026-10-26", "2026-07-27"], tz="America/New_York")
+    df = pd.DataFrame({"EPS Estimate": [3.54, 2.96, 2.31], "Reported EPS": [float("nan"), 3.30, 2.54],
+                       "Surprise(%)": [float("nan"), 11.5, 10.04]}, index=idx)
+    out = parse_earnings(df, pd.Timestamp("2026-12-20", tz="UTC"))
+    assert out["next_earnings"] == "2027-01-27"
+    assert out["recent_quarters"][0] == {"date": "2026-10-26", "eps_estimate": 2.96,
+                                         "eps_reported": 3.3, "surprise_pct": 11.5}
+    assert len(out["recent_quarters"]) == 2
+
+
+def test_parse_earnings_empty():
+    assert parse_earnings(None, pd.Timestamp.now(tz="UTC")) is None
+
+
+# Portfolio
+
+def test_holdings_normalized_and_summarized():
+    c = cfg(holdings=[{"ticker": "cls.to", "shares": 2, "avg_cost": 100},
+                      {"ticker": "XEC.TO", "shares": 10, "avg_cost": 30},
+                      {"ticker": "GONE.TO", "shares": 1, "avg_cost": 1}])
+    assert c.holdings[0].ticker == "CLS.TO"
+    snaps = {"CLS.TO": {"price": 150, "sector": "Technology"},
+             "XEC.TO": {"price": 40, "quoteType": "ETF"}}
+    s = summarize(c.holdings, snaps)
+    assert s["total_value"] == 700 and s["total_cost"] == 500 and s["gain_pct"] == 40.0
+    assert s["positions"][0]["ticker"] == "XEC.TO" and s["positions"][0]["weight_pct"] == 57.1
+    assert s["sector_weights_pct"] == {"ETF": 57.1, "Technology": 42.9}
+    assert s["missing_prices"] == ["GONE.TO"]
+
+
+def test_no_holdings_no_summary():
+    assert summarize([], {}) is None
+
+
+# History
+
+def _plan():
+    return build_plan(300, 0.7, 0, 0, {"long_etf": {"XEC.TO": 1}, "long_stock": {"CLS.TO": 1}})
+
+
+def test_history_saves_only_public_safe_fields(tmp_path, monkeypatch):
+    monkeypatch.setattr(history, "HISTORY_DIR", tmp_path)
+    path = history.save(_plan(), {"XEC.TO": {"price": 38}, "CLS.TO": {"price": 290}}, False,
+                        date(2026, 12, 1))
+    text = path.read_text()
+    assert path.parent == tmp_path and "$" not in text and "amount" not in text
+    dry = history.save(_plan(), {}, True, date(2026, 12, 1))
+    assert dry.parent == tmp_path / "dry"
+
+
+def test_history_scores_past_picks(tmp_path, monkeypatch):
+    monkeypatch.setattr(history, "HISTORY_DIR", tmp_path)
+    history.save(_plan(), {"XEC.TO": {"price": 40}, "CLS.TO": {"price": 200}}, False, date(2026, 11, 1))
+    history.save(_plan(), {"XEC.TO": {"price": 50}, "CLS.TO": {"price": 250}}, False, date(2026, 12, 1))
+    (tmp_path / "old.json").write_text('{"shares": {}, "plan": {}}')     # old format is skipped
+    past = history.load_past(1, before=date(2026, 12, 20), folder=tmp_path)
+    assert {p["date"] for p in past} == {"2026-12-01"}
+    scored = history.score(history.load_past(6, date(2026, 12, 20), tmp_path),
+                           {"XEC.TO": {"price": 44}, "CLS.TO": {"price": 300}})
+    assert scored["runs"] == 2 and scored["count"] == 4
+    assert scored["best"]["ticker"] == "CLS.TO" and scored["best"]["return_pct"] == 50.0
+    assert scored["worst"]["return_pct"] == -12.0
+
+
+def test_history_ignores_today_and_later(tmp_path):
+    (tmp_path / "2026-12-20.json").write_text('{"date": "2026-12-20", "picks": [{"ticker": "A", "price": 1}]}')
+    assert history.load_past(6, date(2026, 12, 20), tmp_path) == []
+
+
+# Cost guard
+
+def test_worst_case_cost_math():
+    # 6 turns of a 10k prompt, plus 8k * 15 search tokens, plus 8k output, plus 5 searches
+    assert worst_case_cost("claude-sonnet-5-5", 10_000, 5, 8000) == pytest.approx(
+        (60_000 + 120_000) * 2e-6 + 8000 * 10e-6 + 0.05)
+
+
+def test_fit_to_budget_shrinks_then_fails():
+    c = cfg(max_cost_usd=0.5)
+    sizes = {False: 60_000, True: 20_000}
+    prompt, searches, cost = fit_to_budget(c, lambda compact: str(compact),
+                                           lambda p, n: sizes[p == "True"])
+    assert prompt == "True" and cost <= 0.5
+    with pytest.raises(CostCapError):
+        fit_to_budget(cfg(max_cost_usd=0.01), lambda compact: "x", lambda p, n: 1000)
+
+
+def test_default_config_fits_one_dollar():
+    c = cfg()
+    _, searches, cost = fit_to_budget(c, lambda compact: "x", lambda p, n: 15_000)
+    assert searches == 5 and cost < 1.0
+
+
+# Prompt and brief
+
+def test_prompt_includes_portfolio_past_and_earnings_call():
+    p = build_prompt(cfg(), {"CLS.TO": {"price": 1, "beta": 2}}, SHARES,
+                     portfolio={"total_value": 1}, past={"count": 1, "picks": [{"ticker": "Z"}]})
+    assert "Current portfolio" in p and "Past picks" in p and "earnings call" in p
+    small = build_prompt(cfg(), {"CLS.TO": {"price": 1, "beta": 2}}, SHARES,
+                         past={"count": 1, "picks": [{"ticker": "Z"}]}, compact=True)
+    assert '"beta"' not in small and '"Z"' not in small
+
+
+def test_brief_shows_new_sections():
+    research = Research.model_validate({
+        "market_summary": "m", "reflection": "Too much tech.",
+        "picks": [{"ticker": "CLS.TO", "kind": "stock", "rationale": "r", "weight": 1}]})
+    plan = build_plan(300, 0, 0, 0, {"long_stock": {"CLS.TO": 1}})
+    portfolio = {"total_value": 700, "total_cost": 500, "gain_pct": 40.0, "missing_prices": [],
+                 "positions": [{"ticker": "CLS.TO", "weight_pct": 100, "gain_pct": 40.0}]}
+    past = {"count": 2, "runs": 1, "avg_return_pct": 5.0,
+            "best": {"ticker": "A", "return_pct": 10.0}, "worst": {"ticker": "B", "return_pct": 0.0}}
+    snaps = {"CLS.TO": {"price": 290, "earnings": {"next_earnings": "2027-01-27"}}}
+    msg = format_message(plan, research, {p.ticker: p for p in research.picks}, [], [], snaps,
+                         portfolio, past, 0.18)
+    for text in ("PORTFOLIO", "PAST PICKS", "REFLECTION", "Too much tech.",
+                 "Next earnings: 2027-01-27", "API cost ~$0.18"):
+        assert text in msg

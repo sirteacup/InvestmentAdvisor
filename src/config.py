@@ -53,6 +53,19 @@ class Ticker(BaseModel):
         return LEVERAGED in self.tags
 
 
+class Holding(BaseModel):
+    """A position you already own. avg_cost is per share, in the ticker's own currency."""
+    model_config = ConfigDict(extra="forbid")
+    ticker: str
+    shares: float = Field(gt=0)
+    avg_cost: float = Field(ge=0)
+
+    @field_validator("ticker")
+    @classmethod
+    def _normalize(cls, v: str) -> str:
+        return normalize(v)
+
+
 class Config(BaseModel):
     model_config = ConfigDict(extra="forbid", protected_namespaces=())
 
@@ -77,6 +90,14 @@ class Config(BaseModel):
     exclude: list[str] = []
     direction: str = ""
 
+    # Your portfolio and past briefs, for reflection
+    holdings: list[Holding] = []                    # update by hand; kept private in the secret
+    history_runs: int = Field(6, ge=0)              # past briefs to score, 0 turns it off
+    earnings: bool = True                           # yfinance earnings data for stocks
+
+    # Cost guard: the run is shrunk, then skipped, if its worst case could pass this
+    max_cost_usd: float = Field(1.0, gt=0)
+
     # Model
     model: str = "claude-sonnet-5-5"
     effort: Literal["low", "medium", "high", "max"] = "medium"
@@ -90,7 +111,7 @@ class Config(BaseModel):
     def _coerce_universe(cls, v):
         return [{"ticker": x} if isinstance(x, str) else x for x in v or []]
 
-    @field_validator("stock_watchlist", "exclude", mode="before")
+    @field_validator("stock_watchlist", "exclude", "holdings", mode="before")
     @classmethod
     def _none_to_list(cls, v):
         return v or []

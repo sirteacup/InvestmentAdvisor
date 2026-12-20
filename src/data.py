@@ -6,6 +6,7 @@ import time
 from datetime import date
 from pathlib import Path
 
+import pandas as pd
 import yfinance as yf
 
 from .config import ROOT
@@ -14,12 +15,11 @@ log = logging.getLogger(__name__)
 CACHE_DIR = ROOT / ".cache"
 RETRY_DELAYS = (5, 15, 45)
 INFO_FIELDS = ("longName", "currency", "sector", "trailingPE", "forwardPE",
-               "dividendYield", "marketCap", "beta")
+               "dividendYield", "marketCap", "beta", "quoteType")
 
 
-
-def _cache_path(ticker: str) -> Path:
-    return CACHE_DIR / date.today().isoformat() / f"{ticker}.json"
+def _cache_path(ticker: str, kind: str = "") -> Path:
+    return CACHE_DIR / date.today().isoformat() / f"{ticker}{kind}.json"
 
 
 def _fetch(ticker: str) -> dict:
@@ -77,3 +77,51 @@ def get_snapshots(tickers: list[str]) -> tuple[dict[str, dict], list[str]]:
             failed.append(tk)
         time.sleep(1)
     return snaps, failed
+
+
+def _num(x) -> float | None:
+    return None if pd.isna(x) else round(float(x), 2)
+
+
+def parse_earnings(df: pd.DataFrame | None, now: pd.Timestamp, last_n: int = 4) -> dict | None:
+    """Next earnings date and the last few reported quarters (EPS vs estimate)."""
+    if df is None or df.empty:
+        return None
+    now = now.tz_convert(df.index.tz) if df.index.tz is not None else now.tz_localize(None)
+    future = df[df.index > now]
+    past = df[(df.index <= now) & df["Reported EPS"].notna()].sort_index(ascending=False)
+    out: dict = {}
+    if len(future):
+        out["next_earnings"] = str(future.index.min().date())
+    out["recent_quarters"] = [
+        {"date": str(i.date()), "eps_estimate": _num(r["EPS Estimate"]),
+         "eps_reported": _num(r["Reported EPS"]), "surprise_pct": _num(r["Surprise(%)"])}
+        for i, r in past.head(last_n).iterrows()
+    ]
+    return out if out["recent_quarters"] or "next_earnings" in out else None
+
+
+def get_earnings(ticker: str) -> dict | None:
+    """Earnings summary for a stock, cached daily. ETFs and failures return None (one try only)."""
+    path = _cache_path(ticker, ".earnings")
+    if path.exists():
+        return json.loads(path.read_text(encoding="utf-8")) or None
+    try:
+        out = parse_earnings(yf.Ticker(ticker).earnings_dates, pd.Timestamp.now(tz="UTC"))
+    except Exception as e:
+        log.warning("earnings failed for %s: %s", ticker, e)
+        return None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(out or {}), encoding="utf-8")
+    return out
+
+
+def add_earnings(snapshots: dict[str, dict], tickers: list[str]) -> None:
+    """Attach earnings to the snapshots of tickers that are stocks (skips ETFs)."""
+    for tk in dict.fromkeys(tickers):
+        snap = snapshots.get(tk)
+        if not snap or "earnings" in snap or snap.get("quoteType") == "ETF":
+            continue
+        e = get_earnings(tk)
+        if e:
+            snap["earnings"] = e

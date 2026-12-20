@@ -27,6 +27,16 @@ Each contribution is split into four sleeves.
 
 A sleeve with no picks passes its money to another sleeve, and the brief says so. Picks under `min_pick_cad` are dropped. See `config.example.yaml` for every field.
 
+## Reflection and earnings
+
+- `holdings` in the config lists what you own. The brief shows value, gain and weights, and Claude reflects on concentration and what to add to.
+- Each GitHub run commits `history/YYYY-MM-DD.json` with only the date, ticker, sleeve and price of each pick. Later runs score those picks in PAST PICKS. Dry runs save to `history/dry/`, which is not committed.
+- Stocks get yfinance earnings data (next date, EPS against estimate), and Claude searches the latest earnings call for each stock it picks.
+
+## Cost guard
+
+Before calling Claude, the run counts its prompt tokens and estimates the worst case cost. If that is over `max_cost_usd` (default $1), it trims the market data, then uses fewer searches, then skips the run and says so on Telegram. Each brief ends with the actual cost.
+
 ## Setup
 
 ```bash
@@ -54,7 +64,7 @@ The workflow runs on the 1st and 15th at 9:00 Toronto time. Use **Run workflow**
 
 ## Cost
 
-Roughly $1 to $3 USD per month in Claude API usage. Everything else is free.
+About $0.15 to $0.50 USD per run in Claude API usage, so under $1.50 a month at two runs. Everything else is free.
 
 ## Known limits
 

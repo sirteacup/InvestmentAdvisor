@@ -37,8 +37,18 @@ stock_watchlist: []           # real tickers only (data is fetched per ticker)
 exclude: []                   # tickers or sectors to avoid
 direction: ""                 # free text guidance for the research step
 
+# Your current positions, for the PORTFOLIO and REFLECTION sections. Update by hand.
+# avg_cost is per share in the ticker's own currency. Keep this in the CONFIG_YAML
+# secret only: it never goes into history/ or the repo.
+holdings: []
+#  - {ticker: XEQT.TO, shares: 20, avg_cost: 31.50}
+#  - {ticker: CLS.TO, shares: 2, avg_cost: 210.00}
+history_runs: 6               # past briefs to score in PAST PICKS, 0 turns it off
+earnings: true                # yfinance earnings dates and EPS surprises for stocks
+
 model: claude-sonnet-5-5
 effort: medium                # low, medium, high, or max
 max_tokens: 8000
 web_search: true
 web_search_max_uses: 5        # $0.01 each
+max_cost_usd: 1.0             # run shrinks, then is skipped, if its worst case could pass this
