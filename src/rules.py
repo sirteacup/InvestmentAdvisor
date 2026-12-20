@@ -39,6 +39,8 @@ def apply_rules(cfg: Config, research: Research) -> tuple[dict[str, dict[str, fl
                 notes.append(f"{p.ticker} moved to short term, leveraged ETFs are short term only")
                 p.horizon = "short"
 
+        if meta and not p.theme:
+            p.theme = next((t for t in meta.tags if t not in ("growth", "safety", "leveraged")), "")
         is_safety = meta.is_safety if meta else (p.safety and p.kind == "etf")
         if p.horizon == "short":
             if not short_on:

@@ -33,6 +33,15 @@ A sleeve with no picks passes its money to another sleeve, and the brief says so
 - Each GitHub run commits `history/YYYY-MM-DD.json` with only the date, ticker, sleeve and price of each pick. Later runs score those picks in PAST PICKS. Dry runs save to `history/dry/`, which is not committed.
 - Stocks get yfinance earnings data (next date, EPS against estimate), and Claude searches the latest earnings call for each stock it picks.
 
+## Data checks
+
+- Every figure Claude writes must name its currency and listing. Prices in the brief come from yfinance in the ticker's own currency.
+- Picks whose last trade is over 7 days old are dropped.
+- A stock is marked UNVERIFIED when its latest earnings in the data are over 120 days old, when Claude could not confirm the latest quarter, or when Yahoo has no earnings data.
+- NOTES warns when one theme passes `max_theme_share` (default 40%) of the non safety money. It warns only, it does not change amounts.
+- CAD picks show fractional and whole share counts, and NOTES says how much stays unspent if only whole shares can be bought.
+- Telegram tickers are sent as code, so `XEC.TO` is not turned into a link.
+
 ## Cost guard
 
 Before calling Claude, the run counts its prompt tokens and estimates the worst case cost. If that is over `max_cost_usd` (default $1), it trims the market data, then uses fewer searches, then skips the run and says so on Telegram. Each brief ends with the actual cost.

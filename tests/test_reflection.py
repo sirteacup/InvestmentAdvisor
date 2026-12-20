@@ -139,5 +139,66 @@ def test_brief_shows_new_sections():
     msg = format_message(plan, research, {p.ticker: p for p in research.picks}, [], [], snaps,
                          portfolio, past, 0.18)
     for text in ("PORTFOLIO", "PAST PICKS", "REFLECTION", "Too much tech.",
-                 "Next earnings: 2027-01-27", "API cost ~$0.18"):
+                 "Earnings: next 2027-01-27", "API cost ~$0.18"):
         assert text in msg
+
+
+# Data quality checks
+
+from src.checks import earnings_flag, share_counts, stale_prices, theme_warnings
+from src.notify import to_html
+from src.research import Pick
+
+
+def _pick(**over) -> Pick:
+    return Pick.model_validate({"ticker": "CCO.TO", "kind": "stock", "rationale": "r", "weight": 1, **over})
+
+
+def test_ticker_links_become_code():
+    out = to_html("Buy XEC.TO & U-UN.TO, not IBM <now>")
+    assert "<code>XEC.TO</code>" in out and "<code>U-UN.TO</code>" in out
+    assert "&amp;" in out and "&lt;now&gt;" in out and "<code>IBM" not in out
+
+
+def test_stale_price_detected():
+    snaps = {"A.TO": {"last_trade": "2026-12-18"}, "B.NE": {"last_trade": "2026-11-01"}, "C.TO": {}}
+    assert stale_prices(["A.TO", "B.NE", "C.TO"], snaps, date(2026, 12, 20)) == ["B.NE"]
+
+
+def test_earnings_flags():
+    today = date(2026, 12, 20)
+    fresh = {"earnings": {"recent_quarters": [{"date": "2026-11-05"}]}}
+    old = {"earnings": {"recent_quarters": [{"date": "2026-05-01"}]}}
+    assert earnings_flag(_pick(), fresh, today) is None
+    assert "2026-05-01" in earnings_flag(_pick(), old, today)
+    assert "could not confirm" in earnings_flag(_pick(earnings_verified=False), fresh, today)
+    assert "no earnings data" in earnings_flag(_pick(), {}, today)
+    assert earnings_flag(_pick(kind="etf"), {}, today) is None
+
+
+def test_theme_warning_ignores_safety():
+    plan = {"sleeves": {"safety": {"picks": {"CASH.TO": 2500}},
+                        "long_etf": {"picks": {"URA.TO": 1000, "XEC.TO": 500}},
+                        "long_stock": {"picks": {"CCO.TO": 1000}}}}
+    picks = {"URA.TO": _pick(ticker="URA.TO", theme="Uranium"), "CCO.TO": _pick(theme="uranium"),
+             "XEC.TO": _pick(ticker="XEC.TO", theme="emerging markets"), "CASH.TO": _pick(ticker="CASH.TO")}
+    notes = theme_warnings(plan, picks, 0.4)
+    assert len(notes) == 1 and "uranium is 80%" in notes[0]
+
+
+def test_share_counts():
+    assert share_counts(500, 97.88) == (5.11, 5, 489.4)
+
+
+def test_universe_tag_fills_theme():
+    from src.rules import apply_rules
+    c = cfg(etf_universe=[{"ticker": "URA.TO", "tags": ["growth", "nuclear"]}])
+    r = Research(market_summary="m", picks=[_pick(ticker="URA.TO", kind="etf")])
+    _, picks, _ = apply_rules(c, r)
+    assert picks["URA.TO"].theme == "nuclear"
+
+
+def test_fixed_etf_share_prompt():
+    c = cfg(etf_share={"min": 0.6, "max": 0.6})
+    p = build_prompt(c, {}, SHARES)
+    assert "fixed at 60%" in p and "pick a value from 0.6" not in p

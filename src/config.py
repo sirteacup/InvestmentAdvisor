@@ -83,6 +83,7 @@ class Config(BaseModel):
     max_single_stocks: int | None = Field(3, ge=0)  # long term stocks, null = no limit
     max_short_term_picks: int = Field(2, ge=0)
     min_pick_cad: float = Field(10, ge=0)           # smaller picks are dropped
+    max_theme_share: float = Field(0.4, gt=0, le=1)  # warn when one theme passes this share of growth money
 
     # Universe
     etf_universe: list[Ticker] = []                 # empty = model may pick any ETF

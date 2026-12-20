@@ -28,6 +28,14 @@ class Pick(BaseModel):
     weight: float = Field(ge=0)
     exit_target: str = ""
     stop_loss: str = ""
+    theme: str = ""
+    earnings_quarter: str = ""
+    earnings_verified: bool = True
+
+    @field_validator("theme")
+    @classmethod
+    def _theme(cls, v: str) -> str:
+        return v.strip().lower()
 
     @field_validator("ticker")
     @classmethod
@@ -55,10 +63,15 @@ SCHEMA = """{
   "watch_items": ["Opportunities not ready yet, with what would trigger an entry"],
   "reflection": "2 to 4 sentences on the portfolio and past picks, or empty if none given",
   "picks": [
-    {"ticker": "XEC.TO", "kind": "etf", "horizon": "long", "rationale": "...", "risks": "...", "weight": 1},
-    {"ticker": "ZAG.TO", "kind": "etf", "horizon": "long", "safety": true, "rationale": "...", "weight": 1},
-    {"ticker": "ABC.TO", "kind": "stock", "horizon": "short", "rationale": "...", "risks": "...",
-     "weight": 1, "exit_target": "price level", "stop_loss": "price level"}
+    {"ticker": "XEC.TO", "kind": "etf", "horizon": "long", "theme": "emerging markets",
+     "rationale": "...", "risks": "...", "weight": 1},
+    {"ticker": "ZAG.TO", "kind": "etf", "horizon": "long", "safety": true, "theme": "bonds",
+     "rationale": "...", "weight": 1},
+    {"ticker": "ABC.TO", "kind": "stock", "horizon": "long", "theme": "uranium", "rationale": "...",
+     "risks": "...", "weight": 1, "earnings_quarter": "Q3 2026", "earnings_verified": true},
+    {"ticker": "DEF.TO", "kind": "stock", "horizon": "short", "theme": "gold", "rationale": "...",
+     "risks": "...", "weight": 1, "exit_target": "12.50 CAD", "stop_loss": "10.80 CAD",
+     "earnings_quarter": "Q3 2026", "earnings_verified": true}
   ]
 }"""
 
@@ -68,8 +81,9 @@ def _indent(lines: list[str]) -> str:
 
 
 # Fields kept when the prompt has to shrink to fit the cost cap.
-COMPACT_FIELDS = ("price", "currency", "return_1y_pct", "return_1m_pct", "off_high_pct",
-                  "volatility_20d_pct", "forwardPE", "sector", "earnings")
+COMPACT_FIELDS = ("price", "currency", "last_trade", "financialCurrency", "return_1y_pct",
+                  "return_1m_pct", "off_high_pct", "volatility_20d_pct", "forwardPE", "sector",
+                  "earnings")
 
 
 def _compact(snapshots: dict[str, dict]) -> dict[str, dict]:
@@ -92,9 +106,13 @@ def build_prompt(cfg: Config, snapshots: dict[str, dict], shares: dict[str, floa
     else:
         etf_rule = "ETFs: any ETF, chosen by you."
 
-    sleeves = [f"etf_share: pick a value from {lo} to {hi} based on current conditions "
-               "(lower when stock opportunities are strong, higher when not). "
-               "It covers all ETFs, safety included."]
+    if lo == hi:
+        sleeves = [f"etf_share is fixed at {lo:.0%} by the investor (safety included). Return {lo} "
+                   "and do not discuss choosing a point in a range."]
+    else:
+        sleeves = [f"etf_share: pick a value from {lo} to {hi} based on current conditions "
+                   "(lower when stock opportunities are strong, higher when not). "
+                   "It covers all ETFs, safety included."]
     if shares["safety"]:
         sleeves.append(f"Safety ETFs: {shares['safety']:.0%} of the contribution. Include at least one, "
                        "marked safety true (bonds, cash, gold bullion or similar).")
@@ -110,6 +128,22 @@ def build_prompt(cfg: Config, snapshots: dict[str, dict], shares: dict[str, floa
         "US dividends face 15% withholding tax in a TFSA, which is not recoverable.",
         "No options, margin, short selling, or penny stocks.",
         f"Long term individual stocks: {stock_cap}.",
+        "Every price, EPS or dollar figure you write must name its currency and listing, "
+        "e.g. 97.88 CAD (TSX) or 0.33 USD EPS. For a pick's price, use the price field in the "
+        "market data, which is in that listing's currency. Never quote another listing's price "
+        "(such as the NYSE USD price of a TSX stock) as if it were the pick's price.",
+        "Earnings are reported in financialCurrency, which can differ from the trading currency.",
+        "Round prices and EPS to 2 decimals.",
+        "If the market data has a price for a ticker, do not say its price could not be found.",
+        "Give every pick a short theme label (e.g. uranium, oil and gas, semiconductors, "
+        "emerging markets). Use the same label for picks on the same theme.",
+        f"Keep any one theme under {cfg.max_theme_share:.0%} of the non safety money unless the "
+        "direction clearly asks for it, and spread the rest across themes.",
+        "Do not pick two ETFs that do the same job (two cash ETFs, two emerging market ETFs). "
+        "Pick one unless the second adds something distinct, and say what.",
+        "Avoid stocks that are a top holding of an ETF you also pick, unless you say why.",
+        "In market_summary, say whether the picks include a broad market core (a total market "
+        "or global index ETF) and why or why not.",
     ]
     if shares["short"]:
         rules += [
@@ -164,7 +198,11 @@ earnings: next date and recent quarters, EPS reported against estimate:
 Before choosing, you must run web searches: current market conditions, recent news
 for the themes above, and current prices or valuations of your top candidates.
 For each individual stock you pick, search its most recent earnings call:
-guidance, management commentary, and how the stock reacted. Name the quarter.
+guidance, management commentary, and how the stock reacted. Set earnings_quarter
+to the quarter you found. The latest quarter is the newest date in recent_quarters
+(or results released in the last 3 months). If you could not find that quarter's
+results, set earnings_verified false and say so in risks; never present an older
+quarter as current.
 Base picks on what the searches show, not on memory alone.
 Do not state figures you have not seen in the data above or in search results.
 

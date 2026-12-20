@@ -1,0 +1,68 @@
+"""Data quality checks on picks after research. They warn or drop, never change amounts."""
+
+from datetime import date
+
+from .research import Pick
+
+MAX_PRICE_AGE_DAYS = 7       # a week covers weekends and holidays
+MAX_EARNINGS_AGE_DAYS = 120  # one quarter plus a month for the report to land
+
+
+def _age(day: str | None, today: date) -> int | None:
+    try:
+        return (today - date.fromisoformat(day)).days if day else None
+    except ValueError:
+        return None
+
+
+def stale_prices(tickers: list[str], snapshots: dict, today: date) -> list[str]:
+    """Tickers whose last trade is older than MAX_PRICE_AGE_DAYS."""
+    out = []
+    for tk in tickers:
+        age = _age((snapshots.get(tk) or {}).get("last_trade"), today)
+        if age is not None and age > MAX_PRICE_AGE_DAYS:
+            out.append(tk)
+    return out
+
+
+def earnings_flag(pick: Pick, snapshot: dict, today: date) -> str | None:
+    """Why a stock pick's earnings basis is unverified, or None if it looks current."""
+    if pick.kind != "stock":
+        return None
+    quarters = ((snapshot or {}).get("earnings") or {}).get("recent_quarters") or []
+    latest = quarters[0]["date"] if quarters else None
+    age = _age(latest, today)
+    if age is not None and age > MAX_EARNINGS_AGE_DAYS:
+        return f"latest earnings in the data are from {latest}, over {MAX_EARNINGS_AGE_DAYS} days old"
+    if not pick.earnings_verified:
+        return "the research could not confirm the latest quarter's results"
+    if latest is None:
+        return "no earnings data from Yahoo, check the latest quarter yourself"
+    return None
+
+
+def theme_warnings(plan: dict, picks: dict[str, Pick], limit: float) -> list[str]:
+    """Warn when one theme takes more than limit of the non safety money."""
+    themes: dict[str, float] = {}
+    growth = 0.0
+    for name, sleeve in plan["sleeves"].items():
+        if name == "safety":
+            continue
+        for tk, amt in sleeve["picks"].items():
+            growth += amt
+            theme = picks[tk].theme or "unlabelled"
+            themes[theme] = themes.get(theme, 0.0) + amt
+    if not growth:
+        return []
+    return [f"Theme {theme} is {amt / growth:.0%} of growth money (${amt:,.2f} of ${growth:,.2f}), "
+            f"over the {limit:.0%} warning level"
+            for theme, amt in sorted(themes.items(), key=lambda x: -x[1])
+            if theme != "unlabelled" and amt / growth > limit]
+
+
+def share_counts(amount: float, price: float) -> tuple[float, int, float]:
+    """(fractional shares, whole shares, cost of the whole shares)."""
+    if price <= 0:
+        return 0.0, 0, 0.0
+    whole = int(amount // price)
+    return round(amount / price, 2), whole, round(whole * price, 2)

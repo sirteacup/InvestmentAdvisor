@@ -19,6 +19,7 @@ short_term_share: 0.0         # cap for short term plays, 0 turns them off
 max_single_stocks: 3          # long term stocks, null = no limit
 max_short_term_picks: 2
 min_pick_cad: 10              # smaller picks are dropped and their money goes to the rest
+max_theme_share: 0.4          # warn when one theme passes this share of the non safety money
 
 # Empty list = the model may pick any ETF.
 # Plain tickers default to the growth tag. Tags with rules in code:

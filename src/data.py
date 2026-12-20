@@ -14,8 +14,8 @@ from .config import ROOT
 log = logging.getLogger(__name__)
 CACHE_DIR = ROOT / ".cache"
 RETRY_DELAYS = (5, 15, 45)
-INFO_FIELDS = ("longName", "currency", "sector", "trailingPE", "forwardPE",
-               "dividendYield", "marketCap", "beta", "quoteType")
+INFO_FIELDS = ("longName", "currency", "exchange", "financialCurrency", "sector", "trailingPE",
+               "forwardPE", "dividendYield", "marketCap", "beta", "quoteType")
 
 
 def _cache_path(ticker: str, kind: str = "") -> Path:
@@ -33,6 +33,7 @@ def _fetch(ticker: str) -> dict:
     snap = {
         "ticker": ticker,
         "price": round(last, 2),
+        "last_trade": str(hist.index[-1].date()),
         "return_1y_pct": round((last / first - 1) * 100, 2),
         "high_52w": round(high, 2),
         "low_52w": round(low, 2),
