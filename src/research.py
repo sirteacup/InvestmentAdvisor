@@ -199,7 +199,10 @@ PRICES = {
 }
 FALLBACK_PRICE = (10.0, 50.0)
 SEARCH_USD = 0.01           # per web search
-SEARCH_TOKENS = 8000        # assumed result tokens each search adds to the context
+# Assumed result tokens each search adds to the context. Calibrated on 2026-12-20:
+# 5 searches on a 11.9k prompt used 84.7k input in total, about 1k per search beyond
+# re-reading the prompt each turn. 3k keeps a 3x margin.
+SEARCH_TOKENS = 3000
 
 
 def price(model: str) -> tuple[float, float]:

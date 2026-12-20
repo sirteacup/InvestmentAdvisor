@@ -9,7 +9,7 @@ from src.config import Config
 from src.data import parse_earnings
 from src.main import format_message
 from src.portfolio import summarize
-from src.research import (CostCapError, Research, build_prompt, fit_to_budget,
+from src.research import (SEARCH_TOKENS, CostCapError, Research, build_prompt, fit_to_budget,
                           worst_case_cost)
 
 SHARES = {"etf": 0.7, "safety": 0.0, "short": 0.0}
@@ -94,9 +94,9 @@ def test_history_ignores_today_and_later(tmp_path):
 # Cost guard
 
 def test_worst_case_cost_math():
-    # 6 turns of a 10k prompt, plus 8k * 15 search tokens, plus 8k output, plus 5 searches
+    # 6 turns of a 10k prompt, plus search results piling up, plus 8k output, plus 5 searches
     assert worst_case_cost("claude-sonnet-5-5", 10_000, 5, 8000) == pytest.approx(
-        (60_000 + 120_000) * 2e-6 + 8000 * 10e-6 + 0.05)
+        (60_000 + SEARCH_TOKENS * 15) * 2e-6 + 8000 * 10e-6 + 0.05)
 
 
 def test_fit_to_budget_shrinks_then_fails():
@@ -112,7 +112,7 @@ def test_fit_to_budget_shrinks_then_fails():
 def test_default_config_fits_one_dollar():
     c = cfg()
     _, searches, cost = fit_to_budget(c, lambda compact: "x", lambda p, n: 15_000)
-    assert searches == 5 and cost < 1.0
+    assert searches == 10 and cost < 1.0
 
 
 # Prompt and brief

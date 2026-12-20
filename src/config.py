@@ -104,7 +104,7 @@ class Config(BaseModel):
     max_tokens: int = Field(8000, gt=0)
     web_search: bool = True
     web_search_tool: str = "web_search_20260318"
-    web_search_max_uses: int = Field(5, ge=1)
+    web_search_max_uses: int = Field(10, ge=1)
 
     @field_validator("etf_universe", mode="before")
     @classmethod

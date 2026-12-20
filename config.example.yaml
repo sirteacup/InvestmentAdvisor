@@ -50,5 +50,5 @@ model: claude-sonnet-5-5
 effort: medium                # low, medium, high, or max
 max_tokens: 8000
 web_search: true
-web_search_max_uses: 5        # $0.01 each
+web_search_max_uses: 10       # $0.01 each
 max_cost_usd: 1.0             # run shrinks, then is skipped, if its worst case could pass this
