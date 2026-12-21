@@ -263,3 +263,19 @@ def test_earnings_reaction_from_prices():
                       index=pd.DatetimeIndex(["2026-11-05 16:05"], tz="America/Toronto"))
     q = _pe(df, pd.Timestamp("2026-12-20", tz="UTC"), close=close)["recent_quarters"][0]
     assert q["price_move_pct"] == -10.0
+
+
+def test_whole_shares_keeps_safety_at_or_above_target():
+    # Last brief's case: safety ended at $2439 of $2500 because leftovers went to growth.
+    plan = build_plan(5000, 0.7, 0.5, 0, {
+        "safety": {"CBIL.TO": 1.5, "XSB.TO": 1},
+        "long_etf": {"XEC.TO": 1, "ZEO.TO": 1},
+        "long_stock": {"CCO.TO": 1, "NXE.TO": 1, "CNQ.TO": 1, "IONQ": 1, "QBTS": 1}})
+    prices = {"CBIL.TO": 50.08, "XSB.TO": 26.68, "XEC.TO": 39.77, "ZEO.TO": 108.03, "CCO.TO": 97.88,
+              "NXE.TO": 10.90, "CNQ.TO": 64.10, "IONQ": 53.70, "QBTS": 15.24}
+    shares, cash, _ = whole_shares(plan, prices)
+    s = plan["sleeves"]
+    assert 2500 <= s["safety"]["amount"] < 2500 + 50.08
+    spent = sum(n * prices[t] for t, n in shares.items())
+    assert round(spent + cash, 2) == 5000 and 0 <= cash < 10.90
+    assert s["long_etf"]["amount"] <= 1000 + 1e-6 or s["long_stock"]["amount"] <= 1500 + 1e-6
