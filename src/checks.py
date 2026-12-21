@@ -25,19 +25,22 @@ def stale_prices(tickers: list[str], snapshots: dict, today: date) -> list[str]:
     return out
 
 
-def earnings_flag(pick: Pick, snapshot: dict, today: date) -> str | None:
-    """Why a stock pick's earnings basis is unverified, or None if it looks current."""
+def earnings_flag(pick: Pick, snapshot: dict, today: date) -> tuple[str, str] | None:
+    """(label, reason) when a stock pick's earnings basis needs a look, else None.
+    UNVERIFIED: the research itself could not confirm the latest quarter.
+    CHECK: the research names a quarter, but Yahoo's data is old or missing, so the
+    two could not be cross checked (Yahoo's TSX earnings data is often behind)."""
     if pick.kind != "stock":
         return None
+    if not pick.earnings_verified or not pick.earnings_quarter:
+        return "UNVERIFIED", "the research could not confirm the latest quarter's results"
     quarters = ((snapshot or {}).get("earnings") or {}).get("recent_quarters") or []
     latest = quarters[0]["date"] if quarters else None
     age = _age(latest, today)
     if age is not None and age > MAX_EARNINGS_AGE_DAYS:
-        return f"latest earnings in the data are from {latest}, over {MAX_EARNINGS_AGE_DAYS} days old"
-    if not pick.earnings_verified:
-        return "the research could not confirm the latest quarter's results"
+        return "CHECK", f"Yahoo earnings data ends {latest}; research cites {pick.earnings_quarter}"
     if latest is None:
-        return "no earnings data from Yahoo, check the latest quarter yourself"
+        return "CHECK", f"no Yahoo earnings data; research cites {pick.earnings_quarter}"
     return None
 
 

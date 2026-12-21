@@ -37,6 +37,12 @@ class Pick(BaseModel):
     def _theme(cls, v: str) -> str:
         return v.strip().lower()
 
+    @field_validator("earnings_quarter")
+    @classmethod
+    def _quarter(cls, v: str) -> str:
+        v = v.strip()
+        return "" if v.lower() in ("not found", "none", "n/a", "unknown", "unverified") else v
+
     @field_validator("ticker")
     @classmethod
     def _normalize(cls, v: str) -> str:
@@ -135,6 +141,9 @@ def build_prompt(cfg: Config, snapshots: dict[str, dict], shares: dict[str, floa
         "Earnings are reported in financialCurrency, which can differ from the trading currency.",
         "Round prices and EPS to 2 decimals.",
         "If the market data has a price for a ticker, do not say its price could not be found.",
+        "Code fetches prices for picks that are not in the market data after you reply and shows "
+        "them in the brief. Do not say a pick has no price or that its price is unknown; just do "
+        "not quote a price you have not seen.",
         "Give every pick a short theme label (e.g. uranium, oil and gas, semiconductors, "
         "emerging markets). Use the same label for picks on the same theme.",
         f"Keep any one theme under {cfg.max_theme_share:.0%} of the non safety money unless the "

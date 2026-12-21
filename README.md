@@ -37,7 +37,7 @@ A sleeve with no picks passes its money to another sleeve, and the brief says so
 
 - Every figure Claude writes must name its currency and listing. Prices in the brief come from yfinance in the ticker's own currency.
 - Picks whose last trade is over 7 days old are dropped.
-- A stock is marked UNVERIFIED when its latest earnings in the data are over 120 days old, when Claude could not confirm the latest quarter, or when Yahoo has no earnings data.
+- A stock is marked UNVERIFIED when Claude could not confirm the latest quarter, and CHECK when Claude names a quarter but Yahoo earnings data is missing or over 120 days old (Yahoo is often behind for TSX stocks).
 - NOTES warns when one theme passes `max_theme_share` (default 40%) of the non safety money. It warns only, it does not change amounts.
 - CAD picks show fractional and whole share counts, and NOTES says how much stays unspent if only whole shares can be bought.
 - Telegram tickers are sent as code, so `XEC.TO` is not turned into a link.

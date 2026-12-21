@@ -79,7 +79,7 @@ def _past_lines(past: dict) -> list[str]:
 def format_message(plan: dict, research: Research, picks: dict[str, Pick], notes: list[str],
                    failed: list[str], snapshots: dict, portfolio: dict | None = None,
                    past: dict | None = None, cost: float | None = None,
-                   flags: dict[str, str] | None = None) -> str:
+                   flags: dict[str, tuple[str, str]] | None = None) -> str:
     flags = flags or {}
     leftover = 0.0
     total = plan["contribution"]
@@ -111,7 +111,8 @@ def format_message(plan: dict, research: Research, picks: dict[str, Pick], notes
                     parts.append(f"next {_next_earnings(snapshots, tk)}")
                 lines.append(f"  Earnings: {', '.join(parts)}")
             if tk in flags:
-                lines.append(f"  UNVERIFIED: {flags[tk]}")
+                label, reason = flags[tk]
+                lines.append(f"  {label}: {reason}")
     if research.watch_items:
         lines += ["", "WATCH"] + [f"  {w}" for w in research.watch_items]
     if portfolio:

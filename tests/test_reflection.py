@@ -168,11 +168,14 @@ def test_stale_price_detected():
 def test_earnings_flags():
     today = date(2026, 12, 20)
     fresh = {"earnings": {"recent_quarters": [{"date": "2026-11-05"}]}}
-    old = {"earnings": {"recent_quarters": [{"date": "2026-05-01"}]}}
-    assert earnings_flag(_pick(), fresh, today) is None
-    assert "2026-05-01" in earnings_flag(_pick(), old, today)
-    assert "could not confirm" in earnings_flag(_pick(earnings_verified=False), fresh, today)
-    assert "no earnings data" in earnings_flag(_pick(), {}, today)
+    old = {"earnings": {"recent_quarters": [{"date": "2026-07-31"}]}}
+    q3 = {"earnings_quarter": "Q3 2026"}
+    assert earnings_flag(_pick(**q3), fresh, today) is None
+    assert earnings_flag(_pick(**q3), old, today) == (
+        "CHECK", "Yahoo earnings data ends 2026-07-31; research cites Q3 2026")
+    assert earnings_flag(_pick(**q3), {}, today)[0] == "CHECK"
+    assert earnings_flag(_pick(earnings_verified=False, **q3), fresh, today)[0] == "UNVERIFIED"
+    assert earnings_flag(_pick(earnings_quarter="not found"), fresh, today)[0] == "UNVERIFIED"
     assert earnings_flag(_pick(kind="etf"), {}, today) is None
 
 
