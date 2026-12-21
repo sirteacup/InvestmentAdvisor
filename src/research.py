@@ -142,8 +142,15 @@ def build_prompt(cfg: Config, snapshots: dict[str, dict], shares: dict[str, floa
         "Round prices and EPS to 2 decimals.",
         "If the market data has a price for a ticker, do not say its price could not be found.",
         "Code fetches prices for picks that are not in the market data after you reply and shows "
-        "them in the brief. Do not say a pick has no price or that its price is unknown; just do "
-        "not quote a price you have not seen.",
+        "them in the brief. Never write that you have not seen, found or verified a price; just "
+        "do not quote a price you have not seen.",
+        "Write for the investor in plain words. Do not name internal fields or their values "
+        "(etf_share, safety_share, weight, earnings_verified); say for example 'half goes to safety'.",
+        "Earnings quarters may include price_move_pct: the stock's move from the close before the "
+        "report to the close after it. Use it to describe how the stock reacted.",
+        f"Each currency conversion costs about {cfg.fx_fee_pct}% each way. Use a non CAD listing "
+        "only when no CAD listing gives the same exposure, and say so in that pick's risks.",
+        f"Stocks priced under {cfg.min_stock_price_cad:g} CAD count as penny stocks and are dropped by code.",
         "Give every pick a short theme label (e.g. uranium, oil and gas, semiconductors, "
         "emerging markets). Use the same label for picks on the same theme.",
         f"Keep any one theme under {cfg.max_theme_share:.0%} of the non safety money unless the "
@@ -163,6 +170,11 @@ def build_prompt(cfg: Config, snapshots: dict[str, dict], shares: dict[str, floa
         ]
     else:
         rules.append("Every pick must use horizon long. Do not pick leveraged ETFs.")
+    if not cfg.fractional_shares:
+        rules.append("The investor can buy whole shares only. Code rounds each pick to whole "
+                     "shares and drops picks that cannot afford one, so avoid small amounts in "
+                     "high priced shares. Any staged buying plan must split by picks, not by "
+                     "fractions of a pick.")
     if shares["short"] and cfg.earnings:
         rules.append("Check next_earnings before a short term play. Avoid holding one through "
                      "earnings unless the earnings move is the thesis.")
@@ -178,6 +190,10 @@ def build_prompt(cfg: Config, snapshots: dict[str, dict], shares: dict[str, floa
         context.append("Use these in reflection: what is working, what is concentrated or "
                        "missing, and what this contribution should add to. Picks may add to "
                        "existing holdings. Do not chase past winners or sell to cover losers.")
+    if portfolio:
+        context.append("Keep the plan stable: prefer adding to stocks already held over "
+                       "new names. Replace a held stock only if something material changed "
+                       "(earnings, guidance, thesis broken), and name the change.")
     context_block = "\n\n".join(context) + "\n\n" if context else ""
 
     return f"""You are a research assistant for a Canadian investor's TFSA. You suggest what to

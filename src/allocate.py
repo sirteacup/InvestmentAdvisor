@@ -28,8 +28,15 @@ def pick_in_range(risk_level: str, lo: float, hi: float) -> float:
 
 
 def _split_cents(total: int, weights: dict[str, float]) -> dict[str, int]:
+    """Whole dollars per pick (largest remainder first), stray cents to the biggest pick."""
     wsum = sum(weights.values())
-    out = {k: int(total * v / wsum) for k, v in weights.items()}
+    dollars = total // 100
+    exact = {k: dollars * v / wsum for k, v in weights.items()}
+    out = {k: int(x) for k, x in exact.items()}
+    order = sorted(weights, key=lambda k: (exact[k] - out[k], weights[k]), reverse=True)
+    for k in order[:dollars - sum(out.values())]:
+        out[k] += 1
+    out = {k: v * 100 for k, v in out.items()}
     out[max(weights, key=weights.get)] += total - sum(out.values())
     return out
 

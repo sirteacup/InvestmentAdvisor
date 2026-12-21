@@ -9,8 +9,10 @@ from dotenv import load_dotenv
 from .allocate import build_plan, pick_in_range
 from .config import ROOT, Config, load_config
 from . import history
-from .checks import earnings_flag, share_counts, stale_prices, theme_warnings
-from .data import add_earnings, get_snapshots
+from .checks import (earnings_flag, penny_stocks, scrub_price_claims, share_counts, stale_prices,
+                     theme_warnings)
+from .shares import cad_price, whole_shares
+from .data import add_earnings, get_fx, get_snapshots
 from .notify import send_telegram
 from .portfolio import summarize
 from .research import CostCapError, Pick, Research, run_research
@@ -39,17 +41,23 @@ FRACTIONAL_NOTE = ("Wealthsimple allows fractional shares only on some securitie
                    "Buying whole shares only leaves ${:,.2f} unspent.")
 
 
-def _price(snapshots: dict, tk: str, amount: float) -> tuple[str, float]:
-    """Price text with share counts, and the cash left over if only whole shares can be bought."""
+def _price(snapshots: dict, tk: str, amount: float, cad: float | None,
+           whole: int | None) -> tuple[str, float, bool]:
+    """Price text with share counts. Returns (text, cash left if only whole shares are
+    bought, whether the amount buys no whole share). whole is set in whole share mode."""
     s = snapshots.get(tk) or {}
     if "price" not in s:
-        return "", 0.0
+        return "", 0.0, False
     cur = s.get("currency") or "?"
     text = f"price {s['price']:.2f} {cur}"
-    if cur != "CAD":
-        return f"  ({text})", 0.0
-    frac, whole, cost = share_counts(amount, s["price"])
-    return f"  ({text}, {frac:g} sh, whole {whole} = ${cost:,.2f})", round(amount - cost, 2)
+    if cur != "CAD" and cad:
+        text += f" = {cad:.2f} CAD with FX fee"
+    if whole is not None:
+        return f"  ({text}, {whole} sh)", 0.0, False
+    if not cad:
+        return f"  ({text})", 0.0, False
+    frac, n, cost = share_counts(amount, cad)
+    return f"  ({text}, {frac:g} sh, whole {n} = ${cost:,.2f})", round(amount - cost, 2), n == 0
 
 
 def _next_earnings(snapshots: dict, tk: str) -> str | None:
@@ -79,9 +87,12 @@ def _past_lines(past: dict) -> list[str]:
 def format_message(plan: dict, research: Research, picks: dict[str, Pick], notes: list[str],
                    failed: list[str], snapshots: dict, portfolio: dict | None = None,
                    past: dict | None = None, cost: float | None = None,
-                   flags: dict[str, tuple[str, str]] | None = None) -> str:
-    flags = flags or {}
-    leftover = 0.0
+                   flags: dict[str, tuple[str, str]] | None = None,
+                   cad_prices: dict[str, float | None] | None = None,
+                   whole: dict[str, int] | None = None, unspent: float | None = None) -> str:
+    """whole and unspent are set when the investor buys whole shares only."""
+    flags, cad_prices = flags or {}, cad_prices or {}
+    leftover, no_share = 0.0, []
     total = plan["contribution"]
     split = ", ".join(f"{LABELS[k]} {plan['sleeves'][k]['amount'] / total:.0%}"
                       for k, _ in SECTIONS if plan["sleeves"][k]["amount"])
@@ -97,8 +108,12 @@ def format_message(plan: dict, research: Research, picks: dict[str, Pick], notes
         lines += ["", f"{title}  ${sleeve['amount']:.2f}"]
         for tk, amt in sleeve["picks"].items():
             p = picks[tk]
-            price_text, left = _price(snapshots, tk, amt)
+            n = whole.get(tk) if whole is not None else None
+            price_text, left, none = _price(snapshots, tk, amt, cad_prices.get(tk), n)
             leftover += left
+            if none:
+                no_share.append(f"{tk} ${amt:,.2f} buys no whole share at "
+                                f"${cad_prices[tk]:,.2f} CAD, needs fractional shares")
             theme = f"  [{p.theme}]" if p.theme else ""
             lines += [f"{tk}  ${amt:.2f}{price_text}{theme}", f"  Why: {p.rationale}"]
             if p.risks:
@@ -125,7 +140,11 @@ def format_message(plan: dict, research: Research, picks: dict[str, Pick], notes
     notes = notes + [f"No {src} picks, its money went to {dest}" for src, dest in plan["moved"]]
     if failed:
         notes.append(f"Dropped or no data (ticker not found): {', '.join(failed)}")
-    if leftover >= 0.01:
+    notes = notes + no_share
+    if whole is not None:
+        if unspent:
+            notes.append(f"Whole shares only: ${unspent:,.2f} is left as cash")
+    elif leftover >= 0.01:
         notes.append(FRACTIONAL_NOTE.format(leftover))
     if cost is not None:
         notes.append(f"API cost ~${cost:.2f}")
@@ -174,15 +193,33 @@ def run(dry_run: bool) -> str:
     if cfg.earnings:
         add_earnings(snapshots, [p.ticker for p in research.picks if p.kind == "stock"])
 
+    # CAD cost per share, with the FX fee for USD and other listings.
+    currencies = {(snapshots[p.ticker].get("currency") or "CAD") for p in research.picks}
+    fx = {c: r for c in currencies if (r := get_fx(c))}
+    cad_prices = {p.ticker: cad_price(snapshots[p.ticker], fx, cfg.fx_fee_pct) for p in research.picks}
+    penny = penny_stocks(research.picks, cad_prices, cfg.min_stock_price_cad)
+    research.picks = [p for p in research.picks if p.ticker not in penny]
+    for p in research.picks:
+        if cad_prices.get(p.ticker):
+            p.rationale, p.risks = scrub_price_claims(p.rationale), scrub_price_claims(p.risks)
+
     shares = resolve_shares(cfg, research, shares)
     sleeves, picks, notes = apply_rules(cfg, research)
     notes += [f"{tk} dropped, last trade {snapshots[tk]['last_trade']} is too old" for tk in stale]
+    notes += [f"{tk} dropped, penny stock under ${cfg.min_stock_price_cad:g} CAD" for tk in penny]
+    notes += [f"No CAD rate for {c}, those picks have no share math" for c in currencies if c not in fx]
     drop_unfunded_short(sleeves, shares, notes)
     plan = build_plan(cfg.contribution_cad, shares["etf"], shares["safety"], shares["short"],
                       sleeves, cfg.min_pick_cad)
+    whole, unspent = None, None
+    if not cfg.fractional_shares:
+        prices = {tk: v for tk, v in cad_prices.items() if v}
+        whole, unspent, whole_notes = whole_shares(plan, prices)
+        notes += whole_notes
     notes += theme_warnings(plan, picks, cfg.max_theme_share)
     flags = {tk: f for tk, p in picks.items() if (f := earnings_flag(p, snapshots.get(tk), today))}
-    msg = format_message(plan, research, picks, notes, failed, snapshots, portfolio, past, cost, flags)
+    msg = format_message(plan, research, picks, notes, failed, snapshots, portfolio, past, cost, flags,
+                         cad_prices, whole, unspent)
     history.save(plan, snapshots, dry_run)
     _deliver(msg, dry_run)
     return msg

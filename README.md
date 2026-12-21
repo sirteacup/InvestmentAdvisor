@@ -39,8 +39,12 @@ A sleeve with no picks passes its money to another sleeve, and the brief says so
 - Picks whose last trade is over 7 days old are dropped.
 - A stock is marked UNVERIFIED when Claude could not confirm the latest quarter, and CHECK when Claude names a quarter but Yahoo earnings data is missing or over 120 days old (Yahoo is often behind for TSX stocks).
 - NOTES warns when one theme passes `max_theme_share` (default 40%) of the non safety money. It warns only, it does not change amounts.
-- CAD picks show fractional and whole share counts, and NOTES says how much stays unspent if only whole shares can be bought.
-- Telegram tickers are sent as code, so `XEC.TO` is not turned into a link.
+- USD and other listings are converted to CAD at the live rate plus `fx_fee_pct`.
+- With `fractional_shares: true`, picks show fractional and whole share counts, and NOTES says how much stays unspent if only whole shares can be bought. With `false`, code buys whole shares only, drops picks that cannot afford one share, and spends the leftover on more shares of the others.
+- Stocks under `min_stock_price_cad` (default 5) are dropped as penny stocks.
+- Earnings quarters include the price move from the close before the report to the close after it.
+- Picks are rounded to whole dollars.
+- Telegram tickers are sent as code, so `XEC.TO` is not turned into a link, and long briefs are split between picks.
 
 ## Cost guard
 

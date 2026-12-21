@@ -84,6 +84,9 @@ class Config(BaseModel):
     max_short_term_picks: int = Field(2, ge=0)
     min_pick_cad: float = Field(10, ge=0)           # smaller picks are dropped
     max_theme_share: float = Field(0.4, gt=0, le=1)  # warn when one theme passes this share of growth money
+    fractional_shares: bool = True                  # false = whole shares only, leftover is reallocated
+    fx_fee_pct: float = Field(1.5, ge=0, le=10)     # broker fee per currency conversion
+    min_stock_price_cad: float = Field(5.0, ge=0)   # stocks below this are dropped as penny stocks
 
     # Universe
     etf_universe: list[Ticker] = []                 # empty = model may pick any ETF

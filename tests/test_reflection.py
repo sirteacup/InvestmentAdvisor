@@ -207,3 +207,59 @@ def test_fixed_etf_share_prompt():
     c = cfg(etf_share={"min": 0.6, "max": 0.6})
     p = build_prompt(c, {}, SHARES)
     assert "fixed at 60%" in p and "pick a value from 0.6" not in p
+
+
+# Whole shares, FX, penny stocks, Telegram split, reactions
+
+from src.allocate import split_cents
+from src.checks import penny_stocks, scrub_price_claims
+from src.data import parse_earnings as _pe
+from src.notify import _chunks
+from src.shares import cad_price, whole_shares
+
+
+def test_split_whole_dollars():
+    out = split_cents(150000, {"A": 0.3, "B": 0.3, "C": 0.4})
+    assert all(v % 100 == 0 for v in out.values()) and sum(out.values()) == 150000
+    assert out["A"] == out["B"]
+
+
+def test_cad_price_with_fee():
+    assert cad_price({"price": 10, "currency": "USD"}, {"USD": 1.4}, 1.5) == 14.21
+    assert cad_price({"price": 10, "currency": "CAD"}, {}, 1.5) == 10
+    assert cad_price({"price": 10, "currency": "EUR"}, {}, 1.5) is None
+
+
+def test_whole_shares_drops_unaffordable_and_spends_leftover():
+    plan = build_plan(1000, 0.5, 0, 0, {"long_etf": {"CBIL.TO": 1}, "long_stock": {"CLS.TO": 1, "CNQ.TO": 2}})
+    prices = {"CBIL.TO": 50.0, "CLS.TO": 352.10, "CNQ.TO": 64.10}
+    shares, cash, notes = whole_shares(plan, prices)
+    assert "CLS.TO" not in shares and any("CLS.TO dropped" in n for n in notes)
+    spent = sum(n * prices[t] for t, n in shares.items())
+    assert round(spent + cash, 2) == 1000 and cash < 50
+    assert plan["sleeves"]["long_stock"]["picks"]["CNQ.TO"] == round(shares["CNQ.TO"] * 64.10, 2)
+
+
+def test_penny_stock_dropped():
+    picks = [_pick(ticker="QBTS"), _pick(ticker="TINY"), _pick(ticker="ETF.TO", kind="etf")]
+    assert penny_stocks(picks, {"QBTS": 14.8, "TINY": 0.9, "ETF.TO": 1.0}, 5) == ["TINY"]
+
+
+def test_scrub_price_claims_keeps_real_risks():
+    text = "Volatile. I have not seen its price. Oil price swings matter. It is not cheap at this price."
+    assert scrub_price_claims(text) == "Volatile. Oil price swings matter. It is not cheap at this price."
+
+
+def test_telegram_never_splits_inside_a_pick():
+    pick = "CLS.TO  $100\n  Why: " + "x" * 300 + "\n  Risks: y\n"
+    parts = _chunks(pick * 20)
+    assert len(parts) > 1 and all(p.startswith("CLS.TO") for p in parts)
+
+
+def test_earnings_reaction_from_prices():
+    idx = pd.DatetimeIndex(["2026-11-04", "2026-11-05", "2026-11-06"], tz="America/Toronto")
+    close = pd.Series([100.0, 95.0, 90.0], index=idx)
+    df = pd.DataFrame({"EPS Estimate": [1.0], "Reported EPS": [1.1], "Surprise(%)": [10.0]},
+                      index=pd.DatetimeIndex(["2026-11-05 16:05"], tz="America/Toronto"))
+    q = _pe(df, pd.Timestamp("2026-12-20", tz="UTC"), close=close)["recent_quarters"][0]
+    assert q["price_move_pct"] == -10.0

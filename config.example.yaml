@@ -20,6 +20,9 @@ max_single_stocks: 3          # long term stocks, null = no limit
 max_short_term_picks: 2
 min_pick_cad: 10              # smaller picks are dropped and their money goes to the rest
 max_theme_share: 0.4          # warn when one theme passes this share of the non safety money
+fractional_shares: true       # false = whole shares only; picks that cannot buy one share are dropped
+fx_fee_pct: 1.5               # your broker's fee per currency conversion (Wealthsimple: 1.5)
+min_stock_price_cad: 5        # stocks below this are dropped as penny stocks
 
 # Empty list = the model may pick any ETF.
 # Plain tickers default to the growth tag. Tags with rules in code:

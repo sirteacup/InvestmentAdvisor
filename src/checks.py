@@ -1,5 +1,6 @@
-"""Data quality checks on picks after research. They warn or drop, never change amounts."""
+"""Data quality checks on picks after research. They warn, drop or clean text, never change amounts."""
 
+import re
 from datetime import date
 
 from .research import Pick
@@ -69,3 +70,25 @@ def share_counts(amount: float, price: float) -> tuple[float, int, float]:
         return 0.0, 0, 0.0
     whole = int(amount // price)
     return round(amount / price, 2), whole, round(whole * price, 2)
+
+
+def penny_stocks(picks: list[Pick], cad_prices: dict[str, float | None], floor: float) -> list[str]:
+    """Stock picks priced below floor CAD. ETFs and picks with no price are left alone."""
+    return [p.ticker for p in picks if p.kind == "stock"
+            and cad_prices.get(p.ticker) is not None and cad_prices[p.ticker] < floor]
+
+
+_SENTENCE = re.compile(r"(?<=[.!?])\s+")
+_PRICE_CLAIM = re.compile(
+    r"\b(?:not|never|unable to|couldn't|didn't|haven't)\b[^.!?]{0,15}"
+    r"\b(?:seen|see|found|find|verif\w*|retriev\w*|confirm\w*|get|got)\b[^.!?]{0,25}\bprices?\b"
+    r"|\bno (?:current |confirmed |live )?prices? (?:in|for|from|data)\b"
+    r"|\bprices? (?:is |was )?(?:unknown|unavailable|not available)\b",
+    re.IGNORECASE)
+
+
+def scrub_price_claims(text: str) -> str:
+    """Drop sentences claiming a price was not seen. Code shows the price in the brief, so
+    those sentences are always wrong there."""
+    kept = [s for s in _SENTENCE.split(text) if not _PRICE_CLAIM.search(s)]
+    return " ".join(kept)

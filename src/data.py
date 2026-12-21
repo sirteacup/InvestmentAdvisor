@@ -84,8 +84,21 @@ def _num(x) -> float | None:
     return None if pd.isna(x) else round(float(x), 2)
 
 
-def parse_earnings(df: pd.DataFrame | None, now: pd.Timestamp, last_n: int = 4) -> dict | None:
-    """Next earnings date and the last few reported quarters (EPS vs estimate)."""
+def _reaction(close: pd.Series | None, day) -> float | None:
+    """Percent move from the last close before the report day to the first close after it.
+    Two sessions, so it catches both pre market and after close reports."""
+    if close is None or close.empty:
+        return None
+    days = pd.Index([d.date() for d in close.index])
+    before, after = close[days < day], close[days > day]
+    if before.empty or after.empty:
+        return None
+    return round((float(after.iloc[0]) / float(before.iloc[-1]) - 1) * 100, 2)
+
+
+def parse_earnings(df: pd.DataFrame | None, now: pd.Timestamp, last_n: int = 4,
+                   close: pd.Series | None = None) -> dict | None:
+    """Next earnings date and the last few reported quarters (EPS vs estimate, price move)."""
     if df is None or df.empty:
         return None
     now = now.tz_convert(df.index.tz) if df.index.tz is not None else now.tz_localize(None)
@@ -94,11 +107,14 @@ def parse_earnings(df: pd.DataFrame | None, now: pd.Timestamp, last_n: int = 4) 
     out: dict = {}
     if len(future):
         out["next_earnings"] = str(future.index.min().date())
-    out["recent_quarters"] = [
-        {"date": str(i.date()), "eps_estimate": _num(r["EPS Estimate"]),
-         "eps_reported": _num(r["Reported EPS"]), "surprise_pct": _num(r["Surprise(%)"])}
-        for i, r in past.head(last_n).iterrows()
-    ]
+    out["recent_quarters"] = []
+    for i, r in past.head(last_n).iterrows():
+        q = {"date": str(i.date()), "eps_estimate": _num(r["EPS Estimate"]),
+             "eps_reported": _num(r["Reported EPS"]), "surprise_pct": _num(r["Surprise(%)"])}
+        move = _reaction(close, i.date())
+        if move is not None:
+            q["price_move_pct"] = move
+        out["recent_quarters"].append(q)
     return out if out["recent_quarters"] or "next_earnings" in out else None
 
 
@@ -108,7 +124,9 @@ def get_earnings(ticker: str) -> dict | None:
     if path.exists():
         return json.loads(path.read_text(encoding="utf-8")) or None
     try:
-        out = parse_earnings(yf.Ticker(ticker).earnings_dates, pd.Timestamp.now(tz="UTC"))
+        t = yf.Ticker(ticker)
+        close = t.history(period="1y", auto_adjust=True)["Close"]
+        out = parse_earnings(t.earnings_dates, pd.Timestamp.now(tz="UTC"), close=close)
     except Exception as e:
         log.warning("earnings failed for %s: %s", ticker, e)
         return None
@@ -126,3 +144,23 @@ def add_earnings(snapshots: dict[str, dict], tickers: list[str]) -> None:
         e = get_earnings(tk)
         if e:
             snap["earnings"] = e
+
+
+def get_fx(currency: str) -> float | None:
+    """CAD per unit of currency (e.g. USD), cached daily."""
+    if currency == "CAD":
+        return 1.0
+    path = _cache_path(f"{currency}CAD", ".fx")
+    if path.exists():
+        return json.loads(path.read_text(encoding="utf-8")).get("rate")
+    for delay in (0, *RETRY_DELAYS):
+        time.sleep(delay)
+        try:
+            hist = yf.Ticker(f"{currency}CAD=X").history(period="5d")
+            rate = round(float(hist["Close"].iloc[-1]), 4)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"rate": rate}), encoding="utf-8")
+            return rate
+        except Exception as e:
+            log.warning("fx %s failed: %s", currency, e)
+    return None
