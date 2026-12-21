@@ -1,0 +1,50 @@
+{
+ "date": "2026-12-21",
+ "picks": [
+  {
+   "ticker": "XEC.TO",
+   "sleeve": "long_etf",
+   "price": 39.77
+  },
+  {
+   "ticker": "U-UN.TO",
+   "sleeve": "long_etf",
+   "price": 24.87
+  },
+  {
+   "ticker": "ASML.NE",
+   "sleeve": "long_stock",
+   "price": 43.27
+  },
+  {
+   "ticker": "CCO.TO",
+   "sleeve": "long_stock",
+   "price": 97.88
+  },
+  {
+   "ticker": "CNQ.TO",
+   "sleeve": "long_stock",
+   "price": 64.1
+  },
+  {
+   "ticker": "CVE.TO",
+   "sleeve": "long_stock",
+   "price": 37.33
+  },
+  {
+   "ticker": "SU.TO",
+   "sleeve": "long_stock",
+   "price": 95.19
+  },
+  {
+   "ticker": "CBIL.TO",
+   "sleeve": "safety",
+   "price": 50.08
+  },
+  {
+   "ticker": "XSB.TO",
+   "sleeve": "safety",
+   "price": 26.68
+  }
+ ]
+}
