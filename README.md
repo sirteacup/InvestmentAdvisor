@@ -30,7 +30,7 @@ A sleeve with no picks passes its money to another sleeve, and the brief says so
 ## Reflection and earnings
 
 - `holdings` in the config lists what you own. The brief shows value, gain and weights, and Claude reflects on concentration and what to add to.
-- Each GitHub run commits `history/YYYY-MM-DD.json` with only the date, ticker, sleeve and price of each pick. Later runs score those picks in PAST PICKS. Dry runs save to `history/dry/`, which is not committed.
+- Each GitHub run commits `history/YYYY-MM-DD.json` with only the date, ticker, sleeve and price of each pick. Later runs score those picks in PAST PICKS once they are at least 14 days old. Dry runs save to `history/dry/`, which is not committed.
 - Stocks get yfinance earnings data (next date, EPS against estimate), and Claude searches the latest earnings call for each stock it picks.
 
 ## Data checks

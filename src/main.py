@@ -72,7 +72,7 @@ def _portfolio_lines(portfolio: dict) -> list[str]:
 def _past_lines(past: dict) -> list[str]:
     b, w = past["best"], past["worst"]
     return ["", "PAST PICKS",
-            f"{past['count']} picks over {past['runs']} briefs: avg {past['avg_return_pct']:+.1f}%, "
+            f"{past['count']} picks over {past['runs']} brief{'s' if past['runs'] != 1 else ''}: avg {past['avg_return_pct']:+.1f}%, "
             f"best {b['ticker']} {b['return_pct']:+.1f}%, worst {w['ticker']} {w['return_pct']:+.1f}%"]
 
 

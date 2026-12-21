@@ -7,13 +7,14 @@ Dry runs save to history/dry/, which is gitignored.
 
 import json
 import logging
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 from .config import ROOT
 
 log = logging.getLogger(__name__)
 HISTORY_DIR = ROOT / "history"
+MIN_AGE_DAYS = 14   # younger briefs have barely moved, so scoring them says nothing
 
 
 def save(plan: dict, snapshots: dict[str, dict], dry_run: bool, today: date | None = None) -> Path:
@@ -30,8 +31,9 @@ def save(plan: dict, snapshots: dict[str, dict], dry_run: bool, today: date | No
 
 
 def load_past(runs: int, before: date | None = None, folder: Path = HISTORY_DIR) -> list[dict]:
-    """Picks from the last `runs` saved briefs before `before`. Old or odd files are skipped."""
-    before = before or date.today()
+    """Picks from the last `runs` saved briefs at least MIN_AGE_DAYS before `before`.
+    Old format or odd files are skipped."""
+    before = (before or date.today()) - timedelta(days=MIN_AGE_DAYS - 1)
     out = []
     for path in sorted(folder.glob("*.json"), reverse=True):
         if len({p["date"] for p in out}) >= runs:

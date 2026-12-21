@@ -86,9 +86,11 @@ def test_history_scores_past_picks(tmp_path, monkeypatch):
     assert scored["worst"]["return_pct"] == -12.0
 
 
-def test_history_ignores_today_and_later(tmp_path):
-    (tmp_path / "2026-12-20.json").write_text('{"date": "2026-12-20", "picks": [{"ticker": "A", "price": 1}]}')
+def test_history_ignores_recent_briefs(tmp_path):
+    for d in ("2026-12-20", "2026-12-07"):
+        (tmp_path / f"{d}.json").write_text(f'{{"date": "{d}", "picks": [{{"ticker": "A", "price": 1}}]}}')
     assert history.load_past(6, date(2026, 12, 20), tmp_path) == []
+    assert len(history.load_past(6, date(2026, 12, 21), tmp_path)) == 1
 
 
 # Cost guard
