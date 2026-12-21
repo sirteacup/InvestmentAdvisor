@@ -12,11 +12,6 @@
    "price": 24.87
   },
   {
-   "ticker": "ASML.NE",
-   "sleeve": "long_stock",
-   "price": 43.27
-  },
-  {
    "ticker": "CCO.TO",
    "sleeve": "long_stock",
    "price": 97.88
@@ -27,14 +22,19 @@
    "price": 64.1
   },
   {
-   "ticker": "CVE.TO",
+   "ticker": "IONQ",
    "sleeve": "long_stock",
-   "price": 37.33
+   "price": 36.72
   },
   {
-   "ticker": "SU.TO",
+   "ticker": "QBTS",
    "sleeve": "long_stock",
-   "price": 95.19
+   "price": 10.42
+  },
+  {
+   "ticker": "CLS.TO",
+   "sleeve": "long_stock",
+   "price": 352.1
   },
   {
    "ticker": "CBIL.TO",
