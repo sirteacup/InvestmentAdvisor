@@ -7,14 +7,19 @@
    "price": 39.77
   },
   {
-   "ticker": "U-UN.TO",
+   "ticker": "ZEO.TO",
    "sleeve": "long_etf",
-   "price": 24.87
+   "price": 108.03
   },
   {
    "ticker": "CCO.TO",
    "sleeve": "long_stock",
    "price": 97.88
+  },
+  {
+   "ticker": "NXE.TO",
+   "sleeve": "long_stock",
+   "price": 10.9
   },
   {
    "ticker": "CNQ.TO",
@@ -30,11 +35,6 @@
    "ticker": "QBTS",
    "sleeve": "long_stock",
    "price": 10.42
-  },
-  {
-   "ticker": "CLS.TO",
-   "sleeve": "long_stock",
-   "price": 352.1
   },
   {
    "ticker": "CBIL.TO",
